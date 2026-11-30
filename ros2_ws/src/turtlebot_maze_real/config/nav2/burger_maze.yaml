@@ -286,8 +286,8 @@ planner_server:
     planner_plugins:
     - GridBased
     GridBased:
-      plugin: nav2_navfn_planner::NavfnPlanner
-      tolerance: 0.25
+      plugin: nav2_smac_planner::SmacPlanner2D
+      tolerance: 0.12
       use_astar: true
       allow_unknown: true
 behavior_server:

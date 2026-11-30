@@ -103,16 +103,16 @@ slam_toolbox:
     # Initially disabled for evaluation
     # ==========================================
 
-    do_loop_closing: true
+    do_loop_closing: false
 
     loop_search_maximum_distance: 2.0
 
-    loop_match_minimum_chain_size: 8
+    loop_match_minimum_chain_size: 10
 
     loop_match_maximum_variance_coarse: 3.0
 
-    loop_match_minimum_response_coarse: 0.35
-    loop_match_minimum_response_fine: 0.45
+    loop_match_minimum_response_coarse: 0.55
+    loop_match_minimum_response_fine: 0.65
 
     loop_search_space_dimension: 1.5
     loop_search_space_resolution: 0.03
