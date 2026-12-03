@@ -46,12 +46,44 @@ function missionRenderLog(events) {
  }));
  if(atBottom)log.scrollTop=log.scrollHeight;
 }
+function missionDuration(v) {
+ if (!Number.isFinite(v) || v < 0) return '—';
+
+ const totalMs = Math.round(v * 1000);
+ const m = Math.floor(totalMs / 60000);
+ const s = Math.floor(totalMs / 1000) % 60;
+ const ms = totalMs % 1000;
+
+ return String(m).padStart(2,'0') + ':' +
+        String(s).padStart(2,'0') + '.' +
+        String(ms).padStart(3,'0');
+}
+function missionProgress(s) {
+ const p=s?.navigation_progress;
+ missionEl('progress').hidden=!(s?.state==='NAVIGATION' || (p && s?.state==='ERROR'));
+ const status=p?.status || 'READY';
+ const names={READY:'Select Goal Pose',SENDING:'Sending goal',ACTIVE:'Navigating',SUCCEEDED:'Goal reached',CANCELED:'Canceled',ABORTED:'Aborted',INTERRUPTED:'Interrupted',REJECTED_OR_ERROR:'Rejected / error',ERROR:'Error',UNKNOWN:'Unknown'};
+ missionEl('progress-status').textContent=(names[status]||status)+(p?.stale?' · Waiting for feedback':'');
+ missionEl('nav-time').textContent=missionDuration(p?.navigation_time);
+ missionEl('nav-distance').textContent=Number.isFinite(p?.distance_remaining)?p.distance_remaining.toFixed(2)+' m':'—';
+ missionEl('nav-eta').textContent=status==='ACTIVE'&&!p?.stale?missionDuration(p?.estimated_time_remaining):'—';
+ missionEl('nav-recoveries').textContent=Number.isFinite(p?.number_of_recoveries)?String(p.number_of_recoveries):'—';
+ const pose=p?.current_pose;
+ const n=v=>Number.isFinite(v)?v.toFixed(2):'—';
+ missionEl('progress-pose').textContent=pose?'Pose ('+(pose.frame_id||'?')+'): X '+n(pose.x)+' m · Y '+n(pose.y)+' m · Yaw '+n(pose.yaw)+'°':'Pose: —';
+}
 function missionRender() {
  const fresh=missionState && Date.now()-missionSeen<1500;
  const s=fresh?missionState:null; const busy=!s || s.busy || !!missionPending;
  missionEl('state').textContent=s?(s.busy?'WORKING':s.state):'OFFLINE';
  missionEl('detail').textContent=s?s.detail+(s.busy?' ('+(s.elapsed||0)+' s)':''):'Waiting for Mission Manager';
  if(s) missionRenderLog(s.events||[]);
+ missionProgress(s);
+ const shutdown=missionEl('shutdown');
+ shutdown.hidden=!s?.shutdown_enabled;
+ shutdown.disabled=busy || !s?.shutdown_available;
+ shutdown.title=shutdown.disabled?'Stop mapping/navigation and ensure the robot is idle':'Request remote shutdown';
+ if(shutdown.disabled && missionEl('shutdown-dialog').open) missionEl('shutdown-dialog').close();
  missionEl('start').disabled=busy || !s.ready || !['IDLE','STOPPED','MAP_LOADED','NAVIGATION'].includes(s.state);
  missionEl('stop').disabled=busy || s.state!=='MAPPING';
  missionEl('save').disabled=busy || !s.map_available || !['MAPPING','STOPPED'].includes(s.state);
@@ -86,6 +118,12 @@ function missionSend(op, extra={}) {
 missionEl('start').onclick=()=>{
  if(['MAP_LOADED','NAVIGATION'].includes(missionState?.state) && !confirm('Start a new map? Current navigation will stop and localization will be unloaded. Saved maps will remain on disk.')) return;
  missionSend('start',{mode:missionEl('mode').value});
+};
+missionEl('shutdown').onclick=()=>{if(!missionEl('shutdown').disabled)missionEl('shutdown-dialog').showModal();};
+missionEl('shutdown-cancel').onclick=()=>missionEl('shutdown-dialog').close();
+missionEl('shutdown-confirm').onclick=()=>{
+ missionEl('shutdown-dialog').close();
+ if(!missionEl('shutdown').disabled)missionSend('shutdown');
 };
 missionEl('stop').onclick=()=>missionSend('stop');
 missionEl('cancel').onclick=()=>missionSend('cancel');

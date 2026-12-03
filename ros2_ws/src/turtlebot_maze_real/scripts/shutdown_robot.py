@@ -7,17 +7,23 @@ import sys
 def main():
     print("TurtleBot3 - Remote Shutdown")
 
-    confirmation = input("Is the robot stopped? Power off? [y/N]: ")
+    if "--non-interactive" not in sys.argv:
+        confirmation = input(
+            "Is the robot stopped? Power off? [y/N]: "
+        )
 
-    if confirmation.strip().lower() != "y":
-        print("Shutdown cancelled.")
-        return 0
+        if confirmation.strip().lower() != "y":
+            print("Shutdown cancelled.")
+            return 0
 
     return subprocess.call([
         "ssh",
-        "-t",
+        "-T",
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "ConnectTimeout=5",
         "ubuntu@turtlebot3.local",
-        "sudo shutdown -h now"
+        "sudo -n /usr/sbin/shutdown -h now"
     ])
 
 

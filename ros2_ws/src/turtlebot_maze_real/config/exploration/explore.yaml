@@ -21,7 +21,7 @@ explore:
     orientation_scale: 0.0
     gain_scale: 0.5
 
-    transform_tolerance: 0.3
+    transform_tolerance: 0.8
 
     min_frontier_size: 0.10
 

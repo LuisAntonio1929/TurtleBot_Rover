@@ -40,6 +40,7 @@ class MissionManager(Node):
     def __init__(self):
         super().__init__('mission_manager')
         self.declare_parameter('enable_motion', False)
+        self.declare_parameter('enable_remote_shutdown', False)
         self.motion_enabled = self.get_parameter('enable_motion').value
         self.declare_parameter('map_directory', '/ros2_ws/src/turtlebot_maze_real/maps/exploration')
         self.directory = Path(self.get_parameter('map_directory').value)
@@ -59,6 +60,10 @@ class MissionManager(Node):
         self.map_seen = False
         self.scan_time = self.odom_time = 0.0
         self.goal_active = False
+        self.navigation_progress = None
+        self.feedback_seen = 0.0
+        self.goal_generation = 0
+        self.stationary_since = None
         self.external_active = False
         self.loaded_map = ''
         self.saved_poses = {}
@@ -85,7 +90,7 @@ class MissionManager(Node):
         self.create_subscription(PoseStamped, '/mission/goal', self.goal, 10)
         self.create_subscription(TwistStamped, '/mission/teleop', self.teleop, 10)
         self.create_subscription(LaserScan, '/scan', lambda _: setattr(self,'scan_time',time.monotonic()), qos_profile_sensor_data)
-        self.create_subscription(Odometry, '/odom', lambda _: setattr(self,'odom_time',time.monotonic()), qos_profile_sensor_data)
+        self.create_subscription(Odometry, '/odom', self.odom_received, qos_profile_sensor_data)
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(OccupancyGrid, '/map', self.map_received, qos)
         self.nav = ActionClient(self, NavigateToPose, '/navigate_to_pose')
@@ -176,6 +181,48 @@ class MissionManager(Node):
     def map_received(self, msg):
         self.map_seen = bool(msg.info.width and msg.info.height)
 
+    def odom_received(self, msg):
+        now = time.monotonic()
+        v = msg.twist.twist
+        values = (v.linear.x, v.linear.y, v.angular.z)
+        stationary = (all(math.isfinite(x) for x in values)
+                      and math.hypot(v.linear.x, v.linear.y) < .005
+                      and abs(v.angular.z) < .02)
+        if not stationary or now - self.odom_time > .5:
+            self.stationary_since = None
+        if stationary and self.stationary_since is None:
+            self.stationary_since = now
+        self.odom_time = now
+
+    def shutdown_allowed(self):
+        return (self.get_parameter('enable_remote_shutdown').value
+                and self.motion_enabled and not self.closing
+                and self.state in ('IDLE', 'STOPPED', 'MAP_LOADED')
+                and not self.goal_active and not self.external_active
+                and not self.teleop_moving and self.ready()
+                and 'nav' not in self.procs and 'explore' not in self.procs)
+
+    def shutdown_stationary(self):
+        now = time.monotonic()
+        # Do not stop or interfere with another operator's controller.
+        pubs = self.get_publishers_info_by_topic('/cmd_vel')
+        return (self.shutdown_allowed() and len(pubs) == 1
+                and pubs[0].node_name == self.get_name()
+                and pubs[0].node_namespace == self.get_namespace()
+                and not self.nav.server_is_ready()
+                and not {'bt_navigator', 'controller_server', 'explore'}.intersection(
+                    {n for n, _ in self.get_node_names_and_namespaces()})
+                and self.stationary_since is not None
+                and now - self.stationary_since >= 1.0
+                and now - self.odom_time < .5)
+
+    def progress_snapshot(self):
+        if self.navigation_progress is None:
+            return None
+        return dict(self.navigation_progress,
+                    stale=self.navigation_progress['status'] in ('SENDING', 'ACTIVE')
+                    and (not self.feedback_seen or time.monotonic()-self.feedback_seen > 2.0))
+
     def ready(self):
         return (self.motion_enabled and time.monotonic()-min(self.scan_time,self.odom_time) < 2
                 and self.vel.get_subscription_count() > 0
@@ -190,12 +237,17 @@ class MissionManager(Node):
                     self.localized=True; self.detail='AMCL pose received; verify alignment then Navigate'
             if not self.busy and self.state in ('MAPPING','STOPPED','MAP_LOADED','NAVIGATION'):
                 if any(p.poll() is not None for p in self.procs.values()) or (self.state in ('MAPPING','NAVIGATION') and not self.ready()):
+                    if self.navigation_progress and self.navigation_progress['status'] in ('SENDING','ACTIVE'):
+                        self.navigation_progress['status']='INTERRUPTED'
                     self.state = 'ERROR'; self.detail = 'Process exited or hardware data unavailable; restart bringup'; self.busy=True
                     self.worker=threading.Thread(target=self.fail_stop,daemon=True); self.worker.start()
             self.status.publish(String(data=json.dumps(dict(state=self.state, mode=self.mode,
                 busy=self.busy, ready=self.ready(), map_available=self.map_seen,
                 goal_active=self.goal_active, external_active=self.external_active, maps=self.maps(), loaded_map=self.loaded_map, localized=self.localized, detail=self.detail, map_epoch=self.map_epoch,
                 elapsed=round(time.monotonic()-self.operation_started) if self.busy and self.operation_started is not None else 0,
+                navigation_progress=self.progress_snapshot(),
+                shutdown_enabled=self.get_parameter('enable_remote_shutdown').value and self.motion_enabled,
+                shutdown_available=not self.busy and self.shutdown_allowed(),
                 events=self.event_snapshot()))))
 
     def fail_stop(self):
@@ -227,32 +279,71 @@ class MissionManager(Node):
             self.zero(); self.goal_active=True; self.detail='Sending Nav2 goal'
             pose.header.stamp=self.get_clock().now().to_msg()
             goal=NavigateToPose.Goal(); goal.pose=pose
-            self.nav.send_goal_async(goal).add_done_callback(self.goal_response)
+            self.goal_generation += 1
+            generation = self.goal_generation
+            self.feedback_seen = 0.0
+            self.navigation_progress = dict(status='SENDING') if self.state == 'NAVIGATION' else None
+            try:
+                self.nav.send_goal_async(goal, feedback_callback=lambda msg: self.goal_feedback(msg, generation)).add_done_callback(self.goal_response)
+            except Exception as e:
+                self.goal_active = False
+                if self.navigation_progress is not None: self.navigation_progress['status']='ERROR'
+                self.detail = str(e)
+
+    def goal_feedback(self, msg, generation):
+        with self.lock:
+            if generation != self.goal_generation or not self.goal_active or self.state != 'NAVIGATION' or self.navigation_progress is None:
+                return
+            if self.navigation_progress['status'] not in ('SENDING','ACTIVE'): return
+            f = msg.feedback
+            def finite(v): return float(v) if math.isfinite(v) else None
+            def seconds(d): return d.sec + d.nanosec / 1e9
+            pose = f.current_pose.pose
+            q = pose.orientation
+            self.navigation_progress = dict(status='ACTIVE',
+                navigation_time=seconds(f.navigation_time),
+                distance_remaining=finite(f.distance_remaining),
+                estimated_time_remaining=seconds(f.estimated_time_remaining),
+                number_of_recoveries=int(f.number_of_recoveries),
+                current_pose=dict(frame_id=f.current_pose.header.frame_id,
+                    x=finite(pose.position.x), y=finite(pose.position.y),
+                    yaw=finite(math.degrees(math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))))))
+            self.feedback_seen = time.monotonic()
 
     def goal_response(self, future):
         try:
             handle=future.result()
             if not handle.accepted: raise RuntimeError('Goal rejected')
+            if self.navigation_progress is not None: self.navigation_progress['status']='ACTIVE'
             self.detail='Nav2 goal accepted'
             handle.get_result_async().add_done_callback(self.goal_result)
             if self.busy or self.state not in ('MAPPING','NAVIGATION') or self.mode != 'manual': handle.cancel_goal_async()
         except Exception as e:
+            if self.navigation_progress is not None: self.navigation_progress['status']='REJECTED_OR_ERROR'
             self.goal_active=False; self.detail=str(e)
 
     def goal_result(self, future):
-        try: self.detail=f'Nav2 goal result status: {future.result().status} (4=succeeded, 5=canceled, 6=aborted)'
-        except Exception as e: self.detail=str(e)
+        try:
+            status = future.result().status
+            self.detail=f'Nav2 goal result status: {status} (4=succeeded, 5=canceled, 6=aborted)'
+            if self.navigation_progress is not None:
+                self.navigation_progress['status']={4:'SUCCEEDED',5:'CANCELED',6:'ABORTED'}.get(status,'UNKNOWN')
+        except Exception as e:
+            if self.navigation_progress is not None: self.navigation_progress['status']='ERROR'
+            self.detail=str(e)
         self.goal_active=False
 
     def command(self, msg):
         try:
             data=json.loads(msg.data); op=data['op']; mode=data.get('mode','manual'); name=data.get('name','')
-            if op not in ('start','stop','mode','save','cancel','load','navigate','stop_navigation') or mode not in ('manual','auto'): raise ValueError('Invalid command')
+            if op not in ('start','stop','mode','save','cancel','load','navigate','stop_navigation','shutdown') or mode not in ('manual','auto'): raise ValueError('Invalid command')
             if op in ('save','load') and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',name): raise ValueError('Invalid map name')
         except Exception as e:
             self.detail=str(e); return
         with self.lock:
-            if self.busy or self.closing: return
+            if self.busy or self.closing or self.state in ('SHUTDOWN_REQUESTED','SHUTDOWN_UNCONFIRMED'): return
+            if op=='shutdown' and not self.shutdown_allowed():
+                self.detail='Shutdown unavailable: enable authorization and stop mapping/navigation first'; return
             if op=='start' and (self.state not in ('IDLE','STOPPED','MAP_LOADED','NAVIGATION') or not self.ready()): self.detail='Start requires ready sensors and an available mapping/navigation state'; return
             if op in ('stop','mode') and self.state!='MAPPING': return
             if op=='cancel' and self.state not in ('MAPPING','NAVIGATION'): return
@@ -380,10 +471,41 @@ class MissionManager(Node):
         if not self.call(self.pause,Pause.Request()).status: raise RuntimeError("SLAM pause request failed")
         self.paused=not self.paused
 
+    def shutdown_robot(self):
+        self.detail='Verifying stationary robot and exclusive control before shutdown'
+        self.zero()
+        # Require fresh odometry over a stationary interval; fail closed.
+        end = time.monotonic()+4.0
+        while time.monotonic()<end and not self.closing:
+            with self.lock:
+                if self.shutdown_stationary(): break
+            time.sleep(.1)
+        else:
+            raise RuntimeError('Shutdown refused: robot not confirmed stationary or another controller is present')
+        with self.lock:
+            if not self.shutdown_stationary(): raise RuntimeError('Shutdown safety check failed')
+        self.detail='Sending authorized SSH shutdown request'
+        try:
+            result=subprocess.run(['ros2','run','turtlebot_maze_real','shutdown_robot.py','--non-interactive'],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.state='SHUTDOWN_UNCONFIRMED'
+            self.detail='ERROR: Shutdown not confirmed; inspect robot before restarting bringup: '+str(e)
+            return
+        if result.returncode:
+            self.state='SHUTDOWN_UNCONFIRMED'
+            self.detail='ERROR: Shutdown not confirmed; inspect robot before restarting bringup. '+(result.stderr or result.stdout)[-350:].strip()
+            return
+        self.state='SHUTDOWN_REQUESTED'
+        self.detail='Shutdown request accepted by SSH; verify OS has halted before switching power off'
+
     def execute(self,op,mode,name):
         try:
             self.detail='Working: '+op
-            if op=='start':
+            if op=='shutdown':
+                self.shutdown_robot()
+            elif op=='start':
+                self.navigation_progress=None
                 if self.state in ('MAP_LOADED','NAVIGATION'):
                     self.detail='Switching from navigation to a new mapping session'
                     if self.state=='NAVIGATION': self.cancel_all()
@@ -459,6 +581,7 @@ class MissionManager(Node):
                 if pose is not None: self.publish_initial(pose); self.detail='Restoring saved SLAM pose; verify alignment'
                 else: self.detail='Map loaded; use Set Robot Pose to initialize AMCL'
             elif op=='navigate':
+                self.navigation_progress=None
                 config=Path(get_package_share_directory('turtlebot_maze_real'))/'config/nav2/burger_maze_dynamic.yaml'
                 self.spawn('nav','navigation_launch.py','params_file:='+str(config),'use_sim_time:=false','autostart:=true','use_composition:=False',package='nav2_bringup')
                 self.wait_nav_ready(90); self.state='NAVIGATION'; self.mode='manual'; self.detail='Navigation ready — select Goal Pose'
@@ -479,7 +602,7 @@ class MissionManager(Node):
                 self.detail='Saved '+name+'.yaml and .pgm'
         except Exception as e:
             error=str(e); self.detail='ERROR: '+error; self.get_logger().error(error)
-            if op!='save':
+            if op not in ('save','shutdown'):
                 self.stop_proc('explore'); self.stop_proc('nav'); self.external_active=False; self.zero(); self.state='ERROR'
                 self.detail='ERROR: '+error
         finally: self.busy=False

@@ -579,7 +579,18 @@
  #mission-log div { display:flex; align-items:baseline; gap:8px; padding:3px 0; overflow-wrap:anywhere; }
  #mission-log .mission-log-time { flex-shrink:0; color:#8fa6b8; }
  #mission-log .mission-log-error { color:#ff9393; }
- #mission-panel select,#mission-panel input { background:#262b30;color:#e8edf3;border:1px solid #505962;border-radius:6px;padding:9px;width:100%;box-sizing:border-box;margin:6px 0 12px; } #mission-panel hr {border:0;border-top:1px solid #41464b;margin:18px 0;} #mission-panel .map-actions {flex-wrap:wrap;} #mission-panel label {display:block;text-align:left;color:#c4cbd3;} #mission-panel #mission-detail {overflow-wrap:anywhere;min-height:2em;} #mission-localization {display:block;margin-top:10px;color:#a5c8d3;} </style>
+ #mission-panel select,#mission-panel input { background:#262b30;color:#e8edf3;border:1px solid #505962;border-radius:6px;padding:9px;width:100%;box-sizing:border-box;margin:6px 0 12px; } #mission-panel hr {border:0;border-top:1px solid #41464b;margin:18px 0;} #mission-panel .map-actions {flex-wrap:wrap;} #mission-panel label {display:block;text-align:left;color:#c4cbd3;} #mission-panel #mission-detail {overflow-wrap:anywhere;min-height:2em;} #mission-localization {display:block;margin-top:10px;color:#a5c8d3;}
+    #mission-progress {width:100%;box-sizing:border-box;margin-top:12px;padding:12px;background:#162229;border:1px solid #284252;border-radius:6px;}
+    #mission-progress[hidden] {display:none;}
+    .progress-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+    .progress-cell {background:#252a30;border-radius:5px;padding:8px;}
+    .progress-cell small {display:block;color:#a5c8d3;font-size:.73rem;}
+    .progress-cell strong {display:block;color:#81d4fa;font:600 1.15rem monospace;margin-top:4px;}
+    #mission-progress-pose {display:block;color:#a5c8d3;margin-top:10px;font:12px monospace;overflow-wrap:anywhere;}
+    #mission-progress-status {font-size:.77rem;color:#a5c8d3;}
+    #mission-shutdown-dialog {color:#f0f0f0;background:#1e1e1e;border:1px solid #555;border-radius:8px;max-width:380px;padding:22px;}
+    #mission-shutdown-dialog::backdrop {background:#000a;}
+    </style>
 </head>
 <body>
  <header>
@@ -601,7 +612,8 @@
    </div>
 
 
-   <!-- ON/OFF Standby Slide -->
+       <button id="mission-shutdown" class="btn btn-danger" type="button" disabled hidden>⏻ Shutdown Robot</button>
+    <!-- ON/OFF Standby Slide -->
    <div class="toggle-group" hidden style="display:none">
      <span>Robot Standby:</span>
      <label class="switch">
@@ -682,7 +694,17 @@
        <hr><label for="mission-name">Map name (ROS workspace)</label><input id="mission-name" value="maze_web_01" maxlength="64" style="max-width:100%">
        <div class="map-actions"><button class="btn btn-primary" id="mission-save" disabled>Save Map</button></div>
        <hr><h4>Navigation — Saved Map</h4><label for="mission-maps">Saved maps</label><select id="mission-maps"></select><div class="map-actions"><button class="btn btn-primary" id="mission-load" disabled>Load Map</button><button class="btn btn-primary" id="mission-navigate" disabled>Navigate</button><button class="btn btn-danger" id="mission-stop-nav" disabled>Stop Navigation</button></div><small id="mission-localization"></small>
-       <hr><h4 style="margin:0 0 8px">Mission Activity</h4>
+               <section id="mission-progress" hidden aria-label="Navigation progress">
+          <div class="panel-header"><h3 style="font-size:.93rem">Navigation Progress</h3><span id="mission-progress-status">Ready</span></div>
+          <div class="progress-grid">
+            <div class="progress-cell"><small>Navigation time</small><strong id="mission-nav-time">—</strong></div>
+            <div class="progress-cell"><small>Distance remaining</small><strong id="mission-nav-distance">—</strong></div>
+            <div class="progress-cell"><small>Estimated time left</small><strong id="mission-nav-eta">—</strong></div>
+            <div class="progress-cell"><small>Recoveries</small><strong id="mission-nav-recoveries">—</strong></div>
+          </div>
+          <small id="mission-progress-pose">Pose: —</small>
+        </section>
+        <hr><h4 style="margin:0 0 8px">Mission Activity</h4>
        <div id="mission-log" role="log" aria-label="Mission progress history"></div>
        <small style="display:block;text-align:left;color:#a5c8d3;margin-top:8px">Recent coordinator events · times shown in browser local time</small>
      </div>
@@ -763,7 +785,12 @@
  </div>
 
 
- <script src="mission.js"></script>
+   <dialog id="mission-shutdown-dialog" aria-labelledby="mission-shutdown-title">
+    <h3 id="mission-shutdown-title">Shutdown TurtleBot3</h3>
+    <p>Ensure the robot is stopped, maps are saved and no other operator is controlling it. This requests an operating system shutdown. Use the physical power switch only after the OS has halted.</p>
+    <div class="modal-actions"><button id="mission-shutdown-cancel" class="btn btn-secondary" type="button">Cancel</button><button id="mission-shutdown-confirm" class="btn btn-danger" type="button">Confirm Shutdown</button></div>
+  </dialog>
+  <script src="mission.js"></script>
  <script src="app.js"></script>
 </body>
 </html>
