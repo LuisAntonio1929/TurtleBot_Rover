@@ -46,7 +46,7 @@ amcl:
       y: 0.0
       z: 0.0
       yaw: 0.0
-    use_sim_time: false
+    use_sim_time: true
 
 bt_navigator:
   ros__parameters:
@@ -78,7 +78,7 @@ bt_navigator:
     - route
     - undock_robot
     - wait
-    use_sim_time: false
+    use_sim_time: true
     odom_topic: /odom
 
 docking_server:
@@ -113,7 +113,7 @@ docking_server:
       - 30.0
       - 0.0
     enable_stamped_cmd_vel: true
-    use_sim_time: false
+    use_sim_time: true
 
 controller_server:
   ros__parameters:
@@ -188,7 +188,7 @@ controller_server:
       RotateToGoal.slowing_factor: 2.5
       RotateToGoal.lookahead_time: -1.0
     enable_stamped_cmd_vel: true
-    use_sim_time: false
+    use_sim_time: true
     odom_topic: /odom
 
 local_costmap:
@@ -221,21 +221,21 @@ local_costmap:
           marking: true
           data_type: LaserScan
           obstacle_min_range: 0.12
-          obstacle_max_range: 3.0
+          obstacle_max_range: 0.5
           raytrace_min_range: 0.0
           raytrace_max_range: 3.5
           inf_is_valid: true
       static_layer:
         map_subscribe_transient_local: true
       always_send_full_costmap: true
-      use_sim_time: false
+      use_sim_time: true
       footprint_padding: 0.01
       transform_tolerance: 0.6
 
 global_costmap:
   global_costmap:
     ros__parameters:
-      use_sim_time: false
+      use_sim_time: true
       global_frame: map
       robot_base_frame: base_footprint
       update_frequency: 2.0
@@ -265,7 +265,7 @@ global_costmap:
           clearing: true
           max_obstacle_height: 2.0
           obstacle_min_range: 0.12
-          obstacle_max_range: 3.0
+          obstacle_max_range: 0.5
           raytrace_min_range: 0.0
           raytrace_max_range: 3.5
           inf_is_valid: true
@@ -278,7 +278,7 @@ global_costmap:
 map_server:
   ros__parameters:
     yaml_filename: ""
-    use_sim_time: false
+    use_sim_time: true
 
 map_saver:
   ros__parameters:
@@ -286,11 +286,11 @@ map_saver:
     free_thresh_default: 0.25
     occupied_thresh_default: 0.65
     map_subscribe_transient_local: true
-    use_sim_time: false
+    use_sim_time: true
 
 planner_server:
   ros__parameters:
-    use_sim_time: false
+    use_sim_time: true
     expected_planner_frequency: 10.0
     planner_plugins:
     - GridBased
@@ -333,7 +333,7 @@ behavior_server:
     min_rotational_vel: 0.25
     rotational_acc_lim: 2.0
     enable_stamped_cmd_vel: true
-    use_sim_time: false
+    use_sim_time: true
 
 waypoint_follower:
   ros__parameters:
@@ -344,7 +344,7 @@ waypoint_follower:
       plugin: nav2_waypoint_follower::WaitAtWaypoint
       enabled: true
       waypoint_pause_duration: 200
-    use_sim_time: false
+    use_sim_time: true
 
 collision_monitor:
   ros__parameters:
@@ -443,7 +443,7 @@ collision_monitor:
       type: scan
       topic: /scan
       enabled: true
-    use_sim_time: false
+    use_sim_time: true
 
 velocity_smoother:
   ros__parameters:
@@ -475,11 +475,11 @@ velocity_smoother:
     odom_duration: 0.1
     use_realtime_priority: false
     enable_stamped_cmd_vel: true
-    use_sim_time: false
+    use_sim_time: true
 
 lifecycle_manager_localization:
   ros__parameters:
-    use_sim_time: false
+    use_sim_time: true
     autostart: false
     node_names: ["map_server", "amcl"]
     bond_timeout: 0.0

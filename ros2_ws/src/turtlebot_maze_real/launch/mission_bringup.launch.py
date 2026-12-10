@@ -13,9 +13,14 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('map_directory', default_value='/ros2_ws/src/turtlebot_maze_real/maps/exploration'),
         DeclareLaunchArgument('enable_motion', default_value='false'),
+        DeclareLaunchArgument('enable_remote_shutdown', default_value='false'),
         IncludeLaunchDescription(AnyLaunchDescriptionSource(str(Path(get_package_share_directory('rosbridge_server')) / 'launch/rosbridge_websocket_launch.xml')),
             launch_arguments={'address':'0.0.0.0','port':'9090'}.items()),
         Node(package='turtlebot_maze_real', executable='mission_manager.py', output='screen',
-            parameters=[{'use_sim_time':False, 'map_directory':LaunchConfiguration('map_directory'),
-                         'enable_motion':ParameterValue(LaunchConfiguration('enable_motion'), value_type=bool)}]),
+            parameters=[{
+                'use_sim_time': True,
+                'map_directory': LaunchConfiguration('map_directory'),
+                'enable_motion': ParameterValue(LaunchConfiguration('enable_motion'), value_type=bool),
+                'enable_remote_shutdown': ParameterValue(LaunchConfiguration('enable_remote_shutdown'), value_type=bool),
+            }]),
     ])

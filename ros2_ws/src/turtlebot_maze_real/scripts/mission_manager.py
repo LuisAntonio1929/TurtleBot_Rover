@@ -204,11 +204,16 @@ class MissionManager(Node):
 
     def shutdown_stationary(self):
         now = time.monotonic()
-        # Do not stop or interfere with another operator's controller.
-        pubs = self.get_publishers_info_by_topic('/cmd_vel')
-        return (self.shutdown_allowed() and len(pubs) == 1
-                and pubs[0].node_name == self.get_name()
-                and pubs[0].node_namespace == self.get_namespace()
+        # Allow mission_manager and the robot's hardware safety watchdog; block other controllers.
+        allowed_pubs = {
+            (self.get_name(), self.get_namespace()),
+            ('cmd_vel_watchdog', '/'),
+        }
+        external_pubs = [
+            p for p in self.get_publishers_info_by_topic('/cmd_vel')
+            if (p.node_name, p.node_namespace) not in allowed_pubs
+        ]
+        return (self.shutdown_allowed() and len(external_pubs) == 0
                 and not self.nav.server_is_ready()
                 and not {'bt_navigator', 'controller_server', 'explore'}.intersection(
                     {n for n, _ in self.get_node_names_and_namespaces()})
@@ -573,7 +578,7 @@ class MissionManager(Node):
                 if self.params_temp: self.params_temp.unlink(missing_ok=True)
                 with tempfile.NamedTemporaryFile(mode='w',suffix='.yaml',delete=False) as f:
                     yaml.safe_dump(params,f); self.params_temp=Path(f.name)
-                self.spawn('localization','localization_dynamic.launch.py','map:='+str(path),'params_file:='+str(self.params_temp),'use_sim_time:=false','autostart:=true')
+                self.spawn('localization','localization_dynamic.launch.py','map:='+str(path),'params_file:='+str(self.params_temp),'use_sim_time:=true','autostart:=true')
                 self.detail='Waiting for Map Server and AMCL lifecycle activation'
                 self.wait_localization(); self.wait_for(lambda:self.map_seen,30,'loaded map')
                 self.wait_for(lambda:self.initial_pub.get_subscription_count()>0,15,'AMCL initial pose subscriber')
@@ -583,7 +588,7 @@ class MissionManager(Node):
             elif op=='navigate':
                 self.navigation_progress=None
                 config=Path(get_package_share_directory('turtlebot_maze_real'))/'config/nav2/burger_maze_dynamic.yaml'
-                self.spawn('nav','navigation_launch.py','params_file:='+str(config),'use_sim_time:=false','autostart:=true','use_composition:=False',package='nav2_bringup')
+                self.spawn('nav','navigation_launch.py','params_file:='+str(config),'use_sim_time:=true','autostart:=true','use_composition:=False',package='nav2_bringup')
                 self.wait_nav_ready(90); self.state='NAVIGATION'; self.mode='manual'; self.detail='Navigation ready — select Goal Pose'
             elif op=='stop_navigation':
                 self.cancel_all(); self.stop_proc('nav'); self.zero(); self.external_active=False
@@ -594,7 +599,7 @@ class MissionManager(Node):
                 base=self.directory/name
                 if any(base.with_suffix(ext).exists() for ext in ('.yaml','.pgm','.png')): raise FileExistsError('Map name already exists; choose another')
                 self.detail='Saving occupancy grid to '+name+'.yaml and .pgm'
-                subprocess.run(['ros2','run','nav2_map_server','map_saver_cli','-f',str(base),'--fmt','pgm','--ros-args','-p','use_sim_time:=false','-p','save_map_timeout:=10.0'],check=True,timeout=35)
+                subprocess.run(['ros2','run','nav2_map_server','map_saver_cli','-f',str(base),'--fmt','pgm','--ros-args','-p','use_sim_time:=true','-p','save_map_timeout:=10.0'],check=True,timeout=35)
                 if not base.with_suffix('.yaml').is_file() or not base.with_suffix('.pgm').is_file(): raise RuntimeError('Map files not found')
                 if self.state=='STOPPED':
                     try: self.saved_poses[name]=self.snapshot()

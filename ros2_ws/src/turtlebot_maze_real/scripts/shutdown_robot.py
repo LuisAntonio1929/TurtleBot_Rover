@@ -3,6 +3,8 @@
 import subprocess
 import sys
 
+ROBOT_PASSWORD = "turtlebot"
+
 
 def main():
     print("TurtleBot3 - Remote Shutdown")
@@ -16,15 +18,20 @@ def main():
             print("Shutdown cancelled.")
             return 0
 
-    return subprocess.call([
-        "ssh",
-        "-T",
-        "-o", "BatchMode=yes",
-        "-o", "StrictHostKeyChecking=yes",
-        "-o", "ConnectTimeout=5",
-        "ubuntu@turtlebot3.local",
-        "sudo -n /usr/sbin/shutdown -h now"
-    ])
+    proc = subprocess.run(
+        [
+            "sshpass", "-p", ROBOT_PASSWORD,
+            "ssh",
+            "-T",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ConnectTimeout=5",
+            "ubuntu@turtlebot3.local",
+            "sudo -S -p '' /usr/sbin/shutdown -h now",
+        ],
+        input=ROBOT_PASSWORD + "\n",
+        text=True,
+    )
+    return proc.returncode
 
 
 if __name__ == "__main__":

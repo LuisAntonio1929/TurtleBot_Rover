@@ -37,7 +37,7 @@ def generate_launch_description():
             )
         ),
         launch_arguments={
-            'use_sim_time': 'false',
+            'use_sim_time': 'true',
             'slam_params_file': params_file,
         }.items(),
     )

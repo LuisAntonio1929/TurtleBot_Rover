@@ -113,13 +113,6 @@ fi
 
 echo "TurtleBot3 found: ${TURTLEBOT_IP}"
 
-# --- SINCRONIZACION AUTOMATICA DE RELOJ ---
-echo "Syncing TurtleBot3 clock with host..."
-ssh -o BatchMode=yes -o ConnectTimeout=3 "ubuntu@${TURTLEBOT_IP}" \
-    "sudo date -u -s '$(date -u '+%Y-%m-%d %H:%M:%S')'" || \
-    echo "WARNING: Could not sync clock via SSH."
-# ------------------------------------------
-
 
 # ---------------------------------------------------------
 # Verify Zenoh connectivity
@@ -215,6 +208,21 @@ if [[ "$MODE" == real-peer ]]; then
         exit 1
     fi
 fi
+
+
+# ---------------------------------------------------------
+# Verify master /clock from Raspberry Pi
+# ---------------------------------------------------------
+
+echo "Waiting for /clock from TurtleBot3..."
+if ! docker compose exec -T ros2 bash -c '
+    source /opt/ros/jazzy/setup.bash
+    timeout 15 bash -c "until ros2 topic echo /clock --once >/dev/null 2>&1; do sleep 0.5; done"
+'; then
+    echo "ERROR: /clock topic not received from TurtleBot3." >&2
+    exit 1
+fi
+echo "Master /clock verified."
 
 echo "Communication started ($MODE)."
 echo "Enter: docker compose exec ros2 bash"

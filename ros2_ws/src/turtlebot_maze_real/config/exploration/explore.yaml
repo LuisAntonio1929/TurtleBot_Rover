@@ -1,7 +1,7 @@
 explore:
   ros__parameters:
 
-    use_sim_time: false
+    use_sim_time: true
 
     robot_base_frame: base_footprint
 
