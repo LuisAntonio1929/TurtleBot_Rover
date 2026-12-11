@@ -1,176 +1,349 @@
 # EU4M TurtleBot3 – Autonomous Lunar Rover
 
-## Project Overview
+Autonomous maze exploration, mapping and navigation with ROS 2 Jazzy, a physical TurtleBot3 Burger, Gazebo and a browser-based mission control interface.
 
-This repository contains the ROS 2 software stack, configuration files, simulation environment, and development tools for an autonomous rover based on the **TurtleBot3 Burger** platform.
+![ROS 2](https://img.shields.io/badge/ROS%202-Jazzy-22314E) ![Docker](https://img.shields.io/badge/Docker-WSL2-2496ED) ![Middleware](https://img.shields.io/badge/Middleware-Zenoh-blue) ![License](https://img.shields.io/badge/License-BSD-green)
 
-The project is developed for the **VP774A Design and Development Project II** course at **Högskolan i Skövde (University of Skövde), Sweden**, during WiSe 2026.
+**EU4M — Erasmus Mundus Master's in Mechatronic Engineering**  
+University of Skövde, Sweden · VP774A Design and Development Project II · Autumn 2026
 
-The current system supports two development modes using the same ROS 2 workspace and Docker image:
+## 1. Project overview
 
-- **Simulation mode** using Gazebo and ROS 2 locally.
-- **Real robot mode** using a physical TurtleBot3 connected through Zenoh.
+The project develops a lunar rover analogue using a differential-drive mobile robot. Its mission is to explore an unknown maze, build an occupancy map and subsequently navigate to a target in an environment where gates may close or obstacles may appear.
 
-The objective is to develop and validate the autonomy software in simulation first and later deploy the same ROS interfaces and algorithms on the physical robot.
+The repository combines a Gazebo development environment with a distributed real-robot deployment. High-level autonomy runs on a workstation, while the Raspberry Pi manages the robot hardware and provides the shared ROS time reference. The physical robot can be operated through a web interface without manually launching each autonomy node.
 
----
+### Main capabilities
 
-# Project Scenario
+- Manual mapping using keyboard teleoperation or a selected goal pose.
+- Autonomous frontier-based exploration and LiDAR-based SLAM.
+- Saving and loading occupancy maps in PGM/YAML format.
+- Known-map localization, goal-directed navigation and obstacle-aware replanning.
+- Live visualization of maps, LiDAR, robot pose and planned paths.
+- Navigation feedback, battery information, mission activity and remote shutdown controls.
+- Automatic Raspberry Pi startup, distributed communications and centralized ROS time.
+- Configurable Gazebo maze, moving gates, additional obstacles and ground-truth data for experiments.
 
-The rover will operate in a maze containing dynamic gates.
+## 2. System architecture
 
-The project is divided into two main phases.
-
-### Phase 1 – Mapping
-
-The TurtleBot3 explores the maze while all gates are open.
-
-The robot must generate a map of the environment using its LiDAR and odometry.
-
-Planned components include:
-
-- Gazebo simulation
-- TurtleBot3 Burger
-- LiDAR
-- SLAM Toolbox
-- ROS 2 TF
-- Odometry
-- Map generation and storage
-
-### Phase 2 – Maze Navigation
-
-The robot must use the previously generated map to reach the goal as quickly as possible.
-
-During this phase, gates may close and block previously available corridors.
-
-The navigation system will therefore need to:
-
-- Localize the robot in the existing map.
-- Plan a route toward the goal.
-- Detect newly blocked corridors.
-- Replan when gates close.
-- Avoid static and dynamic obstacles.
-- Prevent the robot from entering or remaining underneath a closing gate.
-- Minimize the total time required to reach the goal.
-
-Planned components include:
-
-- Nav2
-- Dynamic costmaps
-- Obstacle detection
-- Gate state management
-- Route replanning
-- Collision monitoring
-- Mission management
-
----
-
-# System Architecture
-
-The physical TurtleBot3 runs ROS 2 Jazzy directly on its Raspberry Pi.
-
-The Raspberry Pi also hosts the Zenoh router used by remote development computers.
-
-```text
-                    Local Wi-Fi Network
-                           │
-             ┌─────────────┴─────────────┐
-             │                           │
-             ▼                           ▼
-      TurtleBot3 / Pi             Development PC
-       ROS 2 Jazzy                 ROS 2 Jazzy
-             │                           │
-      rmw_zenoh_cpp                rmw_zenoh_cpp
-             │                           │
-      Zenoh Router :7447  ◄──────────────┘
-             │
-      OpenCR + LiDAR
+```mermaid
+flowchart TD
+    subgraph PC[Workstation — Windows / WSL2]
+        GUI[Browser GUI]
+        HTTP[Static HTTP server :8000]
+        HTTP -->|HTML / JavaScript| GUI
+        subgraph Docker[Docker — ROS 2 Jazzy]
+            RB[ROSBridge :9090]
+            MM[Mission Manager]
+            SLAM[SLAM Toolbox]
+            EXP[Explore Lite]
+            NAV[Nav2]
+            LOC[Map Server + AMCL]
+            ZC[Zenoh middleware]
+            RB <-->|ROS topics| MM
+            MM -->|Orchestration| SLAM
+            MM --> EXP
+            MM --> NAV
+            MM --> LOC
+            EXP -->|Navigation goals| NAV
+            SLAM <-->|ROS graph| ZC
+            LOC <-->|ROS graph| ZC
+            NAV <-->|ROS graph| ZC
+            MM <-->|ROS graph| ZC
+        end
+        GUI <-->|WebSocket| RB
+    end
+    subgraph Pi[Physical TurtleBot3 — Raspberry Pi]
+        SD[systemd startup]
+        ZR[Zenoh router :7447]
+        CLK[Master ROS clock — 100 Hz]
+        HW[TurtleBot3 hardware bringup]
+        SD --> ZR
+        SD --> CLK
+        SD --> HW
+        CLK -->|/clock| ZR
+        HW <-->|ROS topics| ZR
+        HW <-->|Sensors and actuation| DEV[OpenCR / LiDAR / IMU / Motors]
+    end
+    ZC <-->|Wi-Fi / Zenoh| ZR
 ```
 
-The TurtleBot is advertised through mDNS as:
+The Mission Manager activates the appropriate components for each operational stage; SLAM Toolbox and AMCL are not intended to provide the global localization transform simultaneously. The HTTP server serves static files only. Robot commands and telemetry travel through ROSBridge, not through the HTTP server.
 
-```text
-turtlebot3.local
+### Hardware
+
+| Component | Platform |
+|---|---|
+| Mobile base | TurtleBot3 Burger, differential drive |
+| Embedded computer | Raspberry Pi |
+| Motor controller | OpenCR 1.0 |
+| Actuators | Two DYNAMIXEL XL430 motors |
+| Perception | 360-degree 2D LDS LiDAR |
+| Motion sensing | Wheel encoders and IMU |
+| Additional hardware | Raspberry Pi Camera Module v2 (not required by the navigation pipeline) |
+
+### Runtime modes
+
+| | Physical robot | Simulation |
+|---|---|---|
+| Platform | TurtleBot3 hardware | Gazebo |
+| ROS distribution | Jazzy | Jazzy |
+| Middleware | `rmw_zenoh_cpp` | `rmw_fastrtps_cpp` |
+| ROS time source | Raspberry Pi `/clock` | Gazebo `/clock` |
+| Package | `turtlebot_maze_real` | `turtlebot_maze_sim` |
+| Operator interface | Web GUI; RViz2 for debugging | RViz2 and Gazebo |
+
+Both modes reuse the Docker image and mounted ROS workspace. Common ROS interfaces include `/scan`, `/odom`, `/tf` and `/cmd_vel`.
+
+## 3. Installation
+
+### Requirements
+
+- Windows with WSL2 (Ubuntu), Docker Desktop and WSL integration enabled, or a suitable Linux Docker environment.
+- Git and Docker Compose; Python 3 on the host for the web server.
+- For physical operation: a configured TurtleBot3 and a network permitting device-to-device communication.
+
+From the WSL terminal:
+
+```bash
+git clone --branch stable-navigation --recurse-submodules https://github.com/LuisAntonio1929/TurtleBot_Rover.git
+cd TurtleBot_Rover
+docker compose build
 ```
 
-Therefore, the robot does **not** require a fixed IP address.
+The submodules provide Explore Lite (`m-explore-ros2`) and the SDF-to-map utility (`sdf2map`). For an existing checkout, switch to the intended branch and update the submodules:
 
-The Raspberry Pi may receive a different address after reboot and development computers can still discover it automatically.
-
----
-
-# Hardware
-
-Current hardware includes:
-
-- **Base Platform:** TurtleBot3 Burger
-- **Actuators:** 2 × DYNAMIXEL XL430 motors
-- **Embedded Controller:** OpenCR 1.0
-- **Compute Node:** Raspberry Pi
-- **Perception:** 2D 360° LDS LiDAR
-- **Camera:** Raspberry Pi Camera Module v2 with Sony IMX219 8 MP sensor
-
-Camera integration is separate from the current LiDAR/navigation stack and may later use packages such as `camera_ros` or `v4l2_camera`.
-
----
-
-# ROS 2 Topics
-
-The physical TurtleBot currently provides the following main topics:
-
-```text
-/battery_state
-/cmd_vel
-/imu
-/joint_states
-/magnetic_field
-/odom
-/parameter_events
-/robot_description
-/rosout
-/scan
-/sensor_state
-/tf
-/tf_static
+```bash
+git switch stable-navigation
+git pull --ff-only
+git submodule update --init --recursive
 ```
 
-The same main interfaces will also be used during simulation whenever possible.
+The host directory `ros2_ws/` is mounted at `/ros2_ws` inside the container.
 
-This allows higher-level software to remain independent of whether the data originates from Gazebo or the real robot.
+### Workspace preparation
 
-```text
-Simulation                    Real Robot
-----------                    ----------
-/scan          <----------->  /scan
-/odom          <----------->  /odom
-/tf            <----------->  /tf
-/cmd_vel       <----------->  /cmd_vel
+After starting the desired runtime mode (see Sections 4 and 7), enter the container and build the workspace on the first run:
+
+```bash
+cd /ros2_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install
+source install/setup.bash
 ```
 
----
+Source the workspace in every new container terminal before launching project packages. Existing symlink-installed Python scripts and configuration files normally require only a node restart after editing; new install targets, compiled code and interface changes require a workspace build. Rebuild the Docker image when system dependencies or the Dockerfile change.
 
-# Docker Environment
+## 4. Quick start — physical robot
 
-The Docker image provides the ROS 2 Jazzy development environment, including tools for:
+### Step 1 — Power on the TurtleBot3
 
-- RViz2
-- Gazebo
-- TurtleBot3
-- SLAM Toolbox
-- Nav2
-- Behavior Trees
-- MoveIt 2
-- ROS-Gazebo integration
+The configured Raspberry Pi automatically starts its Zenoh router, master clock and ROS 2 hardware nodes through systemd. Wait until the robot is ready and ensure it is in a clear test area.
 
-The same Docker image is used for both simulation and real-robot development.
+### Step 2 — Start the workstation container
 
-The runtime mode is selected through environment variables defined by `compose.yaml`.
+From the repository root in WSL:
 
----
+```bash
+./scripts/start.sh
+docker compose exec ros2 bash
+```
 
-# Repository Structure
+The startup script discovers `turtlebot3.local`, configures the container's Zenoh connection and checks that the robot's `/clock` is received. Its default mode is `real-peer`; `real-client` is also available for an alternative Zenoh topology.
 
-The main project structure is:
+If this is the first run, build the workspace as described in Section 3.
+
+### Step 3 — Launch mission control (inside Docker)
+
+```bash
+source /ros2_ws/install/setup.bash
+ros2 launch turtlebot_maze_real mission_bringup.launch.py enable_motion:=true enable_remote_shutdown:=true
+```
+
+This launches the Mission Manager and ROSBridge. The motion and remote shutdown flags are explicitly enabled for an authorized physical-robot session. Remote shutdown also requires working SSH access and the appropriate shutdown permissions from the environment executing the shutdown script.
+
+### Step 4 — Start the web interface (outside Docker)
+
+Open a separate WSL terminal at the repository root:
+
+```bash
+python3 -m http.server 8000 --bind 127.0.0.1 --directory web/robot_web_gui
+```
+
+Open **[http://localhost:8000](http://localhost:8000)** in the browser. Keep both terminals running during operation.
+
+## 5. Mission control and operation
+
+The Python Mission Manager coordinates ROS processes, lifecycle activation, map transitions, goal cancellation, sensor readiness and operational state. Its main workflow is:
+
+```mermaid
+flowchart LR
+    A[IDLE] --> B[MAPPING]
+    B --> C[STOPPED]
+    C -->|Save / Load map| D[MAP_LOADED]
+    D -->|Initialize pose / Navigate| E[NAVIGATION]
+    E -->|Stop Navigation| D
+    C -->|Resume mapping| B
+    D -->|New mapping session| B
+```
+
+This diagram shows the normal workflow; error and shutdown states are managed separately.
+
+| Stage | Web GUI operation |
+|---|---|
+| Mapping | Select Manual or Autonomous, then Start Mapping. Use WASD or a goal pose in manual mode; Explore Lite selects goals in autonomous mode. |
+| Map storage | Stop Mapping, enter a map name and select Save Map. |
+| Localization | Choose a saved map, select Load Map, then Set Robot Pose to align the estimated pose with the physical robot. |
+| Navigation | After localization is ready, select Navigate and use Goal Pose to choose the destination. |
+| Monitoring | Observe the live path, remaining distance, elapsed navigation time, estimated time remaining, recovery count and activity log. |
+| Shutdown | Stop mapping/navigation, save required maps and confirm Shutdown Robot when available. Verify the operating system has halted before disconnecting power. |
+
+The real-robot maps are stored by default in `ros2_ws/src/turtlebot_maze_real/maps/exploration/`. Each saved map consists of an image and a YAML metadata file.
+
+The GUI displays navigation durations with millisecond formatting from ROS feedback. The display precision does not imply a 1 kHz feedback rate or millisecond measurement accuracy.
+
+## 6. Autonomy and estimation algorithms
+
+| Function | Implementation |
+|---|---|
+| Mapping | SLAM Toolbox: pose-graph SLAM and correlative scan matching |
+| Graph optimization | Ceres Solver with Levenberg–Marquardt |
+| Exploration | Explore Lite: frontier detection, breadth-first search and cost-based frontier selection |
+| Physical robot global planner | Nav2 Smac Planner 2D: cost-aware A* (mapping and known-map navigation profiles) |
+| Local trajectory control | Nav2 DWB: sampled velocity trajectories and weighted critics |
+| Known-map localization | AMCL: adaptive particle filtering |
+| Navigation coordination | Nav2 behavior trees, recovery behaviors and lifecycle management |
+| Obstacle representation | Static, obstacle and inflation layers in Nav2 costmaps |
+| Simulation state estimation | Extended Kalman Filter (`robot_localization`): wheel odometry and IMU |
+| Mission orchestration | Python state-based coordinator |
+
+The physical robot uses separate navigation profiles for mapping and known-map navigation. Both profiles select `SmacPlanner2D` and DWB. The simulated known-map workflow is documented with NavFn and DWB; simulation and hardware profiles need not use identical planner plugins.
+
+### Physical robot configuration
+
+| Parameter | Mapping | Known-map navigation |
+|---|---:|---:|
+| DWB maximum forward velocity | 0.10 m/s | 0.22 m/s |
+| DWB maximum angular velocity | 0.65 rad/s | 1.35 rad/s |
+| Controller frequency | 20 Hz | 20 Hz |
+| DWB prediction horizon | 1.2 s | 0.75 s |
+| XY goal tolerance | 0.10 m | 0.04 m |
+| Costmap resolution | 0.03 m | 0.03 m |
+
+These are controller configuration values, not measured performance or guaranteed actuator limits; velocity smoothing and other constraints can further limit motion. The physical SLAM profile uses a 3 cm map resolution with loop closure currently disabled for evaluation.
+
+Configuration files: [mapping profile](ros2_ws/src/turtlebot_maze_real/config/nav2/burger_maze.yaml), [known-map profile](ros2_ws/src/turtlebot_maze_real/config/nav2/burger_maze_dynamic.yaml), [SLAM profile](ros2_ws/src/turtlebot_maze_real/config/slam_toolbox/mapper_real.yaml).
+
+### Coordinate frames
+
+```text
+map -> odom -> base_footprint -> base_link -> sensor frames
+```
+
+SLAM Toolbox supplies `map -> odom` during mapping; AMCL supplies it during known-map navigation. In simulation the EKF provides local odometry from wheel and IMU measurements. Ground-truth odometry is reserved for evaluation, not used as an EKF input.
+
+## 7. Simulation workflow
+
+The simulation package provides a scalable SDF maze, configurable gates and obstacles, sensor streams, EKF estimation and reference occupancy maps.
+
+Start simulation from WSL:
+
+```bash
+./scripts/start.sh simulation
+docker compose exec ros2 bash
+```
+
+Build the workspace if necessary (Section 3). Run the following commands in separate container terminals, with the workspace sourced in each one.
+
+### Stage A — Mapping and autonomous exploration
+
+```bash
+# Terminal 1 — Gazebo
+ros2 launch turtlebot_maze_sim simulation.launch.py scale:=1.5 closed_maze:=true gates:=false obstacle:=false ground_truth:=false generate_map:=false
+
+# Terminal 2 — Odometry covariance
+ros2 run turtlebot_maze_sim odom_covariance.py
+
+# Terminal 3 — EKF
+ros2 launch turtlebot_maze_sim ekf.launch.py
+
+# Terminal 4 — SLAM
+ros2 launch turtlebot_maze_sim mapping_slam_toolbox.launch.py
+
+# Terminal 5 — Nav2
+ros2 launch turtlebot_maze_sim navigation.launch.py
+
+# Terminal 6 — Explore Lite
+ros2 launch turtlebot_maze_sim exploration.launch.py
+```
+
+Observe the simulation from another terminal:
+
+```bash
+rviz2 -d /ros2_ws/src/turtlebot_maze_sim/rviz/turtlebot_explore.rviz
+```
+
+After exploration, save the map (choose a new filename if preserving an existing map):
+
+```bash
+ros2 run nav2_map_server map_saver_cli -f /ros2_ws/src/turtlebot_maze_sim/maps/exploration/maze_ekf --ros-args -p use_sim_time:=true
+```
+
+### Stage B — Navigation with a known map
+
+Stop the previous simulation stack before starting this stage. Relaunch Gazebo with the same geometry, optionally enabling `gates:=true`, `obstacle:=true` or `ground_truth:=true` for the desired experiment. Restart the odometry covariance and EKF nodes using the commands in Stage A; do not launch SLAM Toolbox or Explore Lite.
+
+```bash
+# Terminal 4 — Map Server and AMCL
+ros2 launch turtlebot_maze_sim localization_dynamic.launch.py \
+  map:=/ros2_ws/src/turtlebot_maze_sim/maps/ground_truth/maze_gt.yaml \
+  params_file:=/ros2_ws/src/turtlebot_maze_sim/config/nav2/burger_maze_dynamic.yaml \
+  use_sim_time:=true autostart:=true
+
+# Terminal 5 — Navigation
+ros2 launch nav2_bringup navigation_launch.py \
+  params_file:=/ros2_ws/src/turtlebot_maze_sim/config/nav2/burger_maze_dynamic.yaml \
+  use_sim_time:=true autostart:=true use_composition:=False
+```
+
+Open RViz2, initialize the robot pose if necessary and select a Nav2 goal. The reference map above can be replaced with `maps/exploration/maze_ekf.yaml` using its full workspace path. Ensure the map and initial pose match the simulated environment.
+
+The moving gates and additional obstacle are independently configurable. Gate-specific waiting strategies and time-optimal routing remain evaluation topics; the available costmap replanning should not be interpreted as a guarantee of safe gate traversal.
+
+## 8. Raspberry Pi startup and distributed ROS time
+
+The physical deployment uses three systemd services:
+
+| Service | Responsibility |
+|---|---|
+| `zenoh-router.service` | Start the robot's Zenoh router on TCP 7447 |
+| `turtlebot3-clock.service` | Publish the master ROS clock at a nominal 100 Hz |
+| `turtlebot3-ros2.service` | Launch the TurtleBot3 hardware nodes |
+
+The master clock was introduced to address timestamp inconsistencies between the embedded robot and workstation, which affected TF and sensor alignment. Relevant ROS nodes use `use_sim_time: true` to consume the shared `/clock` source even when operating physical hardware. In this deployment, the clock is generated by the robot rather than a simulator.
+
+```text
+Raspberry Pi master /clock (100 Hz)
+           |
+           +--> Robot hardware nodes
+           |
+           +--> Zenoh --> Workstation ROS nodes
+```
+
+The publication period is nominally 10 ms; synchronization accuracy also depends on transport latency and clock availability. A single authoritative `/clock` publisher is required for each operating mode. Safety timeouts should remain independent of a stalled ROS clock.
+
+| Communication parameter | Value |
+|---|---|
+| Robot hostname | `turtlebot3.local` |
+| ROS domain | `30` |
+| Physical middleware | `rmw_zenoh_cpp` |
+| Robot Zenoh endpoint | TCP 7447 |
+| Workstation ROSBridge | `127.0.0.1:9090` via Docker port mapping |
+| Web interface | `127.0.0.1:8000` |
+
+The Pi configuration uses `/etc/systemd/system/`, `/home/ubuntu/bin/` and `/home/ubuntu/.config/turtlebot3/ros2_env.sh`. The companion [Raspberry Pi startup and clock synchronization guide](docs/turtlebot3_raspberry_pi_startup_clock_sync_readme.md) describes the service layout and maintenance procedure. The exact clock publisher executable and service definitions must match the installed robot configuration.
+
+## 9. Repository structure
 
 ```text
 TurtleBot_Rover/
@@ -179,1412 +352,51 @@ TurtleBot_Rover/
 │   └── Dockerfile
 ├── scripts/
 │   └── start.sh
+├── docs/
 ├── ros2_ws/
-│   ├── config/
-│   │   ├── rviz/
-│   │   └── zenoh/
+│   ├── config/                 # Shared RViz and Zenoh configuration
 │   └── src/
+│       ├── turtlebot_maze_real/ # Physical robot autonomy and mission control
+│       ├── turtlebot_maze_sim/  # Gazebo models, worlds and autonomy experiments
+│       ├── m-explore-ros2/      # Exploration submodule
+│       └── sdf2map/            # Ground-truth map generation submodule
+├── web/
+│   └── robot_web_gui/          # HTML and JavaScript operator interface
 └── README.md
 ```
 
-The ROS 2 workspace is mounted inside Docker as:
-
-```text
-./ros2_ws -> /ros2_ws
-```
-
-Therefore, files inside `ros2_ws` remain stored in the repository even if the container is deleted or recreated.
-
----
-
-# Windows + WSL2 + Docker
-
-## Requirements
-
-Install:
-
-- Windows 11
-- WSL2
-- Ubuntu under WSL
-- Docker Desktop
-- Docker Desktop WSL integration enabled
-
-Verify from WSL:
-
-```bash
-docker --version
-docker compose version
-```
-
----
-
-# Clone the Repository
-
-To clone the repository **including its Git submodules** (`m-explore-ros2` and `sdf2map`), run:
-
-```bash
-git clone --recurse-submodules https://github.com/LuisAntonio1929/TurtleBot_Rover.git
-cd TurtleBot_Rover
-```
-
-The `--recurse-submodules` option automatically downloads the external ROS 2 packages required for autonomous exploration and ground-truth map generation.
-
-If the repository has **already been cloned without submodules**, initialize and download them using:
-
-```bash
-git submodule update --init --recursive
-```
-
-If the repository is **already cloned and you want to obtain the latest project changes**, run:
-
-```bash
-git pull
-git submodule update --init --recursive
-```
-
-The second command ensures that all submodules are checked out at the versions specified by the main repository.
-
-To verify that the submodules are available:
-
-```bash
-git submodule status
-```
-
-The expected submodules are:
-
-- `ros2_ws/src/m-explore-ros2` — Autonomous frontier exploration.
-- `ros2_ws/src/sdf2map` — Ground-truth map generation from SDF geometry.
-
----
-
-# Build the Docker Image
-
-A build is required the first time:
-
-```bash
-docker compose build
-```
-
-A rebuild is normally required only when:
-
-- `docker/Dockerfile` changes.
-- New Ubuntu packages are added.
-- New ROS 2 packages are added through APT.
-- System-level dependencies change.
-
-A clean rebuild can be performed with:
-
-```bash
-docker compose build --no-cache
-```
-
-Changes to source files, scripts, RViz configurations, or files mounted through `ros2_ws` normally do **not** require rebuilding the image.
-
----
-
-# Simulation Mode
-
-Simulation is the default Docker mode.
-
-It uses:
-
-```text
-RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-TURTLEBOT3_MODEL=burger
-ZENOH_SESSION_CONFIG_URI=
-```
-
-The TurtleBot3 model is configured automatically through `compose.yaml`.
-
-There is no need to manually run:
-
-```bash
-export TURTLEBOT3_MODEL=burger
-```
-
-## Start Simulation Mode
-
-From WSL, in the repository root:
-
-```bash
-docker compose up -d --force-recreate ros2
-```
-
-Enter the container:
-
-```bash
-docker compose exec ros2 bash
-```
-
-Verify the runtime mode:
-
-```bash
-echo $RMW_IMPLEMENTATION
-echo $TURTLEBOT3_MODEL
-echo $ZENOH_SESSION_CONFIG_URI
-```
-
-Expected result:
-
-```text
-rmw_fastrtps_cpp
-burger
-
-```
-
-The Zenoh configuration should be empty in simulation mode.
-
----
-
-# Start the Standard TurtleBot3 Simulation
-
-Inside the container:
-
-```bash
-ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py
-```
-
-In another container terminal, teleoperation can be started with:
-
-```bash
-ros2 run turtlebot3_teleop teleop_keyboard
-```
-
-Verify ROS 2 topics:
-
-```bash
-ros2 topic list
-```
-
-Typical simulated interfaces should include:
-
-```text
-/cmd_vel
-/odom
-/scan
-/tf
-/tf_static
-/joint_states
-```
-
----
-
-# Real Robot Mode
-
-The real TurtleBot uses **Zenoh** instead of relying on ROS 2 DDS multicast across WSL, Docker, and the local network.
-
-The Zenoh router runs directly on the Raspberry Pi.
-
-Real robot mode uses:
-
-```text
-RMW_IMPLEMENTATION=rmw_zenoh_cpp
-ZENOH_SESSION_CONFIG_URI=/config/zenoh/client.json5
-TURTLEBOT3_MODEL=burger
-```
-
-Do not start real-robot mode using a plain `docker compose up`.
-
-Use:
-
-```bash
-./scripts/start.sh
-```
-
-The script automatically:
-
-1. Searches for `turtlebot3.local`.
-2. Determines the current TurtleBot IP address.
-3. Verifies the Zenoh router on TCP port `7447`.
-4. Updates the local `.env` file.
-5. Configures `turtlebot3.local` inside Docker.
-6. Starts the container using `rmw_zenoh_cpp`.
-7. Verifies Docker-to-TurtleBot connectivity.
-
-A successful startup should look similar to:
-
-```text
-========================================
- TurtleBot Rover - Real Robot Mode
-========================================
-
-Searching for turtlebot3.local...
-TurtleBot3 found: 192.168.x.x
-Zenoh router reachable on port 7447.
-
-Starting Docker in REAL ROBOT mode...
-
-Docker -> TurtleBot3 Zenoh connection OK.
-
-========================================
- TurtleBot Rover ready
-========================================
-```
-
-Enter the container:
-
-```bash
-docker compose exec ros2 bash
-```
-
-Verify:
-
-```bash
-echo $RMW_IMPLEMENTATION
-```
-
-Expected:
-
-```text
-rmw_zenoh_cpp
-```
-
-Then:
-
-```bash
-ros2 topic list --no-daemon
-```
-
-The physical TurtleBot topics should appear.
-
----
-
-# Switching Between Simulation and Real Robot
-
-No Docker rebuild is required when changing modes.
-
-## Real Robot → Simulation
-
-Run:
-
-```bash
-docker compose up -d --force-recreate ros2
-```
-
-The container is recreated using:
-
-```text
-rmw_fastrtps_cpp
-```
-
-## Simulation → Real Robot
-
-Run:
-
-```bash
-./scripts/start.sh
-```
-
-The same container image is recreated using:
-
-```text
-rmw_zenoh_cpp
-```
-
-The architecture is therefore:
-
-```text
-                     SAME DOCKER IMAGE
-                            │
-                     SAME compose.yaml
-                            │
-                       SAME ros2_ws
-                            │
-              ┌─────────────┴─────────────┐
-              │                           │
-         SIMULATION                  REAL ROBOT
-              │                           │
- docker compose up             ./scripts/start.sh
-              │                           │
- rmw_fastrtps_cpp                 rmw_zenoh_cpp
-              │                           │
-           Gazebo                  turtlebot3.local
-              │                           │
-      simulated topics              real topics
-              └─────────────┬─────────────┘
-                            │
-                    Project Software
-```
-
----
-
-# RViz2
-
-A shared RViz configuration is stored at:
-
-```text
-ros2_ws/config/rviz/turtlebot3.rviz
-```
-
-## Docker
-
-Inside the container:
+Key entry points: [startup script](scripts/start.sh), [mission launch](ros2_ws/src/turtlebot_maze_real/launch/mission_bringup.launch.py), [Mission Manager](ros2_ws/src/turtlebot_maze_real/scripts/mission_manager.py), [web interface](web/robot_web_gui/).
+
+## 10. Verification and troubleshooting
+
+Run ROS commands inside the configured container unless stated otherwise.
+
+| Symptom | Check |
+|---|---|
+| Robot not discovered | From WSL: `ping -c 1 turtlebot3.local`; verify the LAN permits communication. |
+| Zenoh unreachable | From WSL: `nc -vz turtlebot3.local 7447`; check the Pi router service. |
+| ROS topics missing | `echo $RMW_IMPLEMENTATION`, `echo $ROS_DOMAIN_ID`, `ros2 topic list --no-daemon` |
+| Clock or TF errors | `ros2 topic info /clock --verbose`, `ros2 topic hz /clock`, `ros2 run tf2_ros tf2_echo odom base_footprint` |
+| Hardware data missing | `ros2 topic hz /scan`, `ros2 topic hz /odom` |
+| Web interface not connected | Check Mission Manager, ROSBridge and port 9090; confirm the HTTP server is running on port 8000. |
+| Old web interface after editing | Force reload with `Ctrl+Shift+R`. |
+| Shutdown unavailable | Stop active missions, verify stationary robot and SSH authorization, and inspect Mission Activity. |
+
+For Raspberry Pi service diagnostics, connect via SSH and inspect `systemctl status` and `journalctl -u` for the three services. RViz2 remains available for sensor and transform debugging:
 
 ```bash
 rviz2 -d /ros2_ws/config/rviz/turtlebot3.rviz
 ```
 
-The configuration includes visualization of:
+## 11. Scope, validation and safety
 
-- TurtleBot3 URDF
-- `/robot_description`
-- TF2
-- LiDAR `/scan`
-- Odometry-related frames
+The physical deployment integrates mapping, exploration, localization, navigation and web-based mission supervision. The simulator additionally supports controlled experiments with reference maps and changing maze geometry.
 
-Because `ros2_ws` is bind-mounted into Docker, changes to the `.rviz` file do **not** require rebuilding the Docker image.
+Quantitative evaluation of localization accuracy, navigation success, exploration coverage, traversal time and communication latency can be performed using repeated trials and the available simulation reference data. No unreported numerical results are claimed here.
 
----
+This is an experimental academic platform, not a certified safety system. Collision monitoring, stopping distance, behavior under communication or clock loss, and navigation around moving gates require scenario-specific validation. Operate under supervision, keep physical access to power and avoid concurrent motion controllers. Use a trusted network, keep the web/ROSBridge endpoints local and configure SSH credentials outside version-controlled source files.
 
-# Native Linux / Dual Boot
-
-Users running Ubuntu natively do not need Docker to communicate with the real TurtleBot.
-
-Recommended environment:
-
-- Ubuntu 24.04
-- ROS 2 Jazzy
-
-Install:
-
-```bash
-sudo apt update
-
-sudo apt install -y \
-  ros-jazzy-desktop \
-  ros-jazzy-rmw-zenoh-cpp \
-  avahi-utils \
-  libnss-mdns \
-  netcat-openbsd
-```
-
----
-
-## Discover the TurtleBot
-
-The computer and TurtleBot must be connected to the same local network.
-
-Run:
-
-```bash
-ping -c 1 turtlebot3.local
-```
-
-Verify Zenoh:
-
-```bash
-nc -vz turtlebot3.local 7447
-```
-
-Expected:
-
-```text
-Connection to turtlebot3.local (...) 7447 port [tcp/*] succeeded!
-```
-
----
-
-## Configure Zenoh
-
-Create:
-
-```bash
-mkdir -p ~/.config/zenoh
-```
-
-Then:
-
-```bash
-cat > ~/.config/zenoh/client.json5 <<'EOF'
-{
-  mode: "client",
-  connect: {
-    endpoints: [
-      "tcp/turtlebot3.local:7447"
-    ]
-  }
-}
-EOF
-```
-
-Configure the ROS 2 terminal:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-
-export ROS_DOMAIN_ID=30
-export RMW_IMPLEMENTATION=rmw_zenoh_cpp
-export ZENOH_SESSION_CONFIG_URI="$HOME/.config/zenoh/client.json5"
-```
-
-Verify:
-
-```bash
-ros2 topic list --no-daemon
-```
-
----
-
-# RViz2 on Native Linux
-
-Clone or update the repository:
-
-```bash
-git clone https://github.com/LuisAntonio1929/TurtleBot_Rover.git
-cd TurtleBot_Rover
-```
-
-or:
-
-```bash
-git pull
-```
-
-From the repository root:
-
-```bash
-rviz2 -d "$PWD/ros2_ws/config/rviz/turtlebot3.rviz"
-```
-
-The local system should also contain the TurtleBot3 description package:
-
-```bash
-ros2 pkg prefix turtlebot3_description
-```
-
-If missing:
-
-```bash
-sudo apt install ros-jazzy-turtlebot3-description
-```
-
----
-
-# Multiple Computers
-
-Multiple development computers can connect to the same physical TurtleBot simultaneously.
-
-```text
-                       TurtleBot3
-                    Raspberry Pi
-                 Zenoh Router :7447
-                    /      |      \
-                   /       |       \
-                  ▼        ▼        ▼
-            Docker PC   Linux PC   Linux PC
-```
-
-Each computer communicates directly with the Zenoh router running on the Raspberry Pi.
-
-This configuration has been successfully tested with multiple computers simultaneously accessing the TurtleBot ROS 2 topics.
-
----
-
-# Network Requirements
-
-The development computer and TurtleBot must be connected to a network that permits direct communication between clients.
-
-Private Wi-Fi networks and personal hotspots normally work correctly.
-
-Some university, guest, or public Wi-Fi networks may use **client isolation**, which can prevent peer-to-peer communication even if both devices have Internet access.
-
-The robot is discovered using:
-
-```text
-turtlebot3.local
-```
-
-and Zenoh listens on:
-
-```text
-TCP 7447
-```
-
----
-
-# Raspberry Pi Startup
-
-The Raspberry Pi automatically starts the required real-robot services.
-
-The main systemd services are:
-
-```text
-zenoh-router.service
-turtlebot3-ros2.service
-```
-
-The startup process is:
-
-```text
-Raspberry Pi boot
-       ↓
-Network available
-       ↓
-Zenoh Router starts
-       ↓
-TurtleBot3 ROS 2 bringup starts
-       ↓
-OpenCR + LiDAR + ROS 2 topics available
-```
-
-Under normal operation, users do not need to SSH into the Raspberry Pi to start ROS manually.
-
----
-
-# SSH Access to the TurtleBot
-
-When needed:
-
-```bash
-ssh ubuntu@turtlebot3.local
-```
-
-The robot IP does not need to be known manually.
-
----
-
-# Updating the Repository
-
-Always update the repository before starting development:
-
-```bash
-git pull
-```
-
-## Changes that normally do NOT require a Docker rebuild
-
-Examples:
-
-```text
-README.md
-scripts/*
-ros2_ws/config/*
-ros2_ws/src/*
-```
-
-Configuration changes and source files mounted through `/ros2_ws` are immediately available to the container.
-
-ROS packages inside `ros2_ws/src` may still require:
-
-```bash
-cd /ros2_ws
-colcon build --symlink-install
-source install/setup.bash
-```
-
-but this is different from rebuilding the Docker image.
-
-## Changes that DO require a Docker rebuild
-
-Examples:
-
-- `docker/Dockerfile`
-- New system packages
-- New ROS packages installed through APT
-- New system-level dependencies
-
-Run:
-
-```bash
-docker compose build
-```
-
-If a local Docker image behaves inconsistently after an update:
-
-```bash
-docker compose down
-docker compose build --no-cache
-```
-
-Then start the desired runtime mode again.
-
----
-
-# Common Troubleshooting
-
-## `turtlebot3.local` cannot be resolved
-
-Check:
-
-```bash
-ping turtlebot3.local
-```
-
-Verify:
-
-- TurtleBot3 is powered on.
-- Both devices are on the same network.
-- The network allows peer-to-peer communication.
-- mDNS is available.
-
----
-
-## Zenoh cannot be reached
-
-Check:
-
-```bash
-nc -vz turtlebot3.local 7447
-```
-
-If this fails, troubleshoot the network before ROS 2.
-
----
-
-## Windows can reach the robot but Docker cannot
-
-Run:
-
-```bash
-docker compose exec -T ros2 getent hosts turtlebot3.local
-```
-
-and:
-
-```bash
-docker compose exec -T ros2 nc -vz turtlebot3.local 7447
-```
-
-The hostname should resolve to the same IP discovered by `start.sh`.
-
----
-
-## `nc` is missing inside Docker
-
-Check:
-
-```bash
-docker compose exec -T ros2 which nc
-```
-
-If it is missing, rebuild the image:
-
-```bash
-docker compose down
-docker compose build --no-cache
-```
-
----
-
-## ROS 2 topics do not appear in real robot mode
-
-Check:
-
-```bash
-echo $RMW_IMPLEMENTATION
-echo $ZENOH_SESSION_CONFIG_URI
-echo $ROS_DOMAIN_ID
-```
-
-Expected:
-
-```text
-rmw_zenoh_cpp
-/config/zenoh/client.json5
-30
-```
-
-Then:
-
-```bash
-ros2 topic list --no-daemon
-```
-
----
-
-# Development Workflow Summary
-
-## Simulation
-
-```bash
-git pull
-
-docker compose up -d --force-recreate ros2
-docker compose exec ros2 bash
-
-ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py
-```
-
-## Real Robot with Docker
-
-```bash
-git pull
-
-./scripts/start.sh
-docker compose exec ros2 bash
-
-ros2 topic list --no-daemon
-rviz2 -d /ros2_ws/config/rviz/turtlebot3.rviz
-```
-
-## Real Robot with Native Linux
-
-```bash
-git pull
-
-source /opt/ros/jazzy/setup.bash
-export ROS_DOMAIN_ID=30
-export RMW_IMPLEMENTATION=rmw_zenoh_cpp
-export ZENOH_SESSION_CONFIG_URI="$HOME/.config/zenoh/client.json5"
-
-ros2 topic list --no-daemon
-
-rviz2 -d "$PWD/ros2_ws/config/rviz/turtlebot3.rviz"
-```
-
----
-
-# Custom TurtleBot3 Maze Simulation and Autonomy
-
-This section documents the custom ROS 2 package developed for the autonomous maze navigation project. It complements the existing Docker, Zenoh, hardware, and networking documentation.
-
-The simulation and autonomy stack are implemented in:
-
-`/ros2_ws/src/turtlebot_maze_sim/`
-
-The project is divided into two operational stages:
-
-- **Stage 1 — Autonomous Mapping:** The TurtleBot3 explores an initially unknown, static maze and constructs an occupancy grid using SLAM Toolbox.
-- **Stage 2 — Goal-Directed Navigation:** The robot localizes itself in a known map and navigates toward a user-defined goal. The environment can include moving gates and additional obstacles that are absent from the static map.
-
-Both stages share the simulated TurtleBot3 platform, LiDAR, wheel odometry, IMU, and Extended Kalman Filter (EKF).
-
-The main distinction is the source of global localization: SLAM Toolbox during mapping and Adaptive Monte Carlo Localization (AMCL) during navigation.
-
-## Package Organization
-
-The `turtlebot_maze_sim` package has the following structure:
-
-```text
-turtlebot_maze_sim/
-├── CMakeLists.txt
-├── LICENSE
-├── config/
-│   ├── bridges/
-│   │   ├── gates_bridge.yaml
-│   │   ├── gazebo_bridge.yaml
-│   │   └── ground_truth_bridge.yaml
-│   ├── cartographer/
-│   │   └── turtlebot3_lds_2d.lua
-│   ├── exploration/
-│   │   └── explore.yaml
-│   ├── gazebo/
-│   │   └── gui.config
-│   ├── localization/
-│   │   └── ekf.yaml
-│   ├── nav2/
-│   │   ├── burger_maze.yaml
-│   │   └── burger_maze_dynamic.yaml
-│   └── slam_toolbox/
-│       └── mapper_maze.yaml
-├── launch/
-│   ├── ekf.launch.py
-│   ├── exploration.launch.py
-│   ├── localization_dynamic.launch.py
-│   ├── mapping.launch.py
-│   ├── mapping_slam_toolbox.launch.py
-│   ├── navigation.launch.py
-│   └── simulation.launch.py
-├── maps/
-│   ├── exploration/
-│   │   ├── maze_ekf.pgm
-│   │   └── maze_ekf.yaml
-│   └── ground_truth/
-│       ├── maze_gt.pcd
-│       ├── maze_gt.pgm
-│       └── maze_gt.yaml
-├── models/
-│   ├── gates/
-│   │   ├── model.config
-│   │   └── model.sdf
-│   ├── maze/
-│   │   ├── meshes/
-│   │   ├── model.config
-│   │   └── model.sdf
-│   └── turtlebot3_burger/
-│       └── model.sdf
-├── package.xml
-├── rviz/
-│   ├── turtlebot3_conf2.rviz
-│   └── turtlebot_explore.rviz
-├── scripts/
-│   ├── benchmark_route.py
-│   ├── camera_controller.py
-│   ├── cartographer_odometry.py
-│   ├── ground_truth_odometry.py
-│   ├── odom_covariance.py
-│   └── random_gates.py
-└── worlds/
-    └── maze_world.sdf
-```
-
-### Configuration Files
-
-| Directory | Description |
-|---|---|
-| `config/bridges/` | Configures communication between Gazebo Transport and ROS 2, including simulated sensors, velocity commands, and ground-truth data. |
-| `config/cartographer/` | Contains the 2D LiDAR configuration for the alternative Cartographer SLAM implementation. |
-| `config/exploration/` | Stores the Explore Lite parameters used for autonomous frontier exploration. |
-| `config/gazebo/` | Contains the Gazebo graphical interface and camera configuration. |
-| `config/localization/` | Contains the EKF configuration for sensor fusion. |
-| `config/nav2/` | Provides separate Nav2 configurations for mapping and known-map navigation. |
-| `config/slam_toolbox/` | Contains the SLAM Toolbox configuration for occupancy-grid mapping. |
-
-The two Nav2 configurations are intentionally maintained separately:
-
-- `burger_maze.yaml` is used for navigation during mapping and autonomous exploration.
-- `burger_maze_dynamic.yaml` is used for goal-directed navigation with a previously generated map and potentially changing obstacles.
-
-This separation allows navigation parameters to be tuned independently for each stage.
-
-### Launch Files
-
-| File | Purpose |
-|---|---|
-| `simulation.launch.py` | Starts the Gazebo maze simulation, inserts the TurtleBot3, and optionally enables gates, additional obstacles, and ground-truth features. |
-| `ekf.launch.py` | Starts the EKF configured to fuse wheel-odometry information and IMU measurements. |
-| `mapping_slam_toolbox.launch.py` | Starts SLAM Toolbox for building the occupancy grid. |
-| `mapping.launch.py` | Alternative mapping launch, retained alongside the SLAM Toolbox implementation. |
-| `navigation.launch.py` | Starts Nav2 for navigation during mapping and exploration. |
-| `exploration.launch.py` | Starts Explore Lite for autonomous frontier exploration. |
-| `localization_dynamic.launch.py` | Starts known-map localization using Map Server and AMCL. |
-
-### Scripts
-
-| File | Purpose |
-|---|---|
-| `odom_covariance.py` | Processes simulated wheel odometry and supplies the covariance information used by the EKF. |
-| `ground_truth_odometry.py` | Provides ground-truth odometry data for experimental evaluation. |
-| `cartographer_odometry.py` | Odometry-related utility for the alternative Cartographer workflow. |
-| `random_gates.py` | Controls the moving gates and their opening and closing behavior. |
-| `camera_controller.py` | Controls the Gazebo camera for monitoring the simulation. |
-| `benchmark_route.py` | Utility associated with navigation route benchmarking and performance evaluation. |
-
-The alternative Cartographer workflow and benchmarking utility are retained in the package. The commands documented below describe the currently used SLAM Toolbox and Nav2 workflows.
-
-### Models and Maps
-
-The `models/` directory contains the SDF representations of the TurtleBot3 Burger, the maze, and the gates.
-
-The `worlds/maze_world.sdf` file defines the Gazebo simulation world.
-
-The simulation launch can scale the maze geometry at runtime and optionally insert entrance and exit closure walls.
-
-The `maps/` directory separates two different kinds of occupancy grids:
-
-| File | Description |
-|---|---|
-| `maps/ground_truth/maze_gt.yaml` | Metadata for the reference occupancy map generated from the simulated environment. |
-| `maps/ground_truth/maze_gt.pgm` | Reference occupancy-grid image. |
-| `maps/ground_truth/maze_gt.pcd` | Point-cloud representation generated during reference-map creation. |
-| `maps/exploration/maze_ekf.yaml` | Metadata for the occupancy grid generated by SLAM. |
-| `maps/exploration/maze_ekf.pgm` | Occupancy-grid image reconstructed by the robot. |
-
-The ground-truth map is used for controlled experiments and quantitative evaluation. It is not required as input during autonomous SLAM mapping.
-
----
-
-# State Estimation and Coordinate Frames
-
-Both operational stages use an Extended Kalman Filter implemented with `robot_localization`.
-
-The estimation pipeline is:
-
-```text
-Gazebo wheel odometry
-        |
-        v
-    /odom_raw
-        |
-        v
-odom_covariance.py
-        |
-        v
-    /odom_cov ------+
-                    |
-                    v
-                   EKF <------ /imu
-                    |
-                    v
-                  /odom
-                    |
-                    v
-         odom -> base_footprint
-```
-
-The EKF combines wheel-odometry information with IMU angular-velocity measurements to provide a more stable estimate of the robot's local motion.
-
-This is particularly important during rotations, where wheel slip and odometry errors can affect LiDAR alignment and localization.
-
-The EKF publishes the local odometry transform:
-
-```text
-odom -> base_footprint
-```
-
-A separate global-localization component publishes:
-
-```text
-map -> odom
-```
-
-During Stage 1, this transform is provided by SLAM Toolbox.
-
-During Stage 2, it is provided by AMCL.
-
-The resulting TF structure is:
-
-```text
-map
- └── odom
-      └── base_footprint
-           └── base_link
-                └── sensor frames
-```
-
-SLAM Toolbox and AMCL should not simultaneously publish `map -> odom` in the configurations described here.
-
-Ground-truth odometry can be enabled separately for evaluation. It is not used as an EKF input in the documented estimation pipeline.
-
----
-
-# Workspace Build and Preparation
-
-The following instructions assume that the ROS 2 Jazzy Docker container is already running and that the user has entered it.
-
-Build the workspace before the initial execution or after relevant package changes:
-
-```bash
-cd /ros2_ws
-
-colcon build --symlink-install
-
-source install/setup.bash
-```
-
-Each new terminal inside the container should load the ROS 2 environment and workspace:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-source /ros2_ws/install/setup.bash
-```
-
-**Important:** The numbered terminals below are separate terminals. Long-running launch processes should remain active while subsequent components are started.
-
-A Docker image rebuild is not normally required for changes to the project's Python files, YAML configurations, or launch files. However, the ROS 2 workspace may need to be rebuilt depending on how package files are installed.
-
----
-
-# Stage 1 — Autonomous Mapping and Exploration
-
-## Objective
-
-The robot explores an initially unknown maze, detects walls using its 2D LiDAR, and generates a map using SLAM Toolbox.
-
-The maze is static during this stage. Moving gates and additional obstacles are disabled.
-
-The mapping pipeline consists of:
-
-```text
-Gazebo
-   |
-   +--> Wheel odometry + IMU
-   |            |
-   |            v
-   |           EKF
-   |            |
-   |            v
-   |       Local odometry
-   |            |
-   +--> LiDAR --+--> SLAM Toolbox
-                       |
-                       +--> /map
-                       +--> map -> odom
-                                |
-                                v
-                               Nav2
-                                ^
-                                |
-                            Explore Lite
-```
-
-SLAM Toolbox performs mapping and global pose correction, while Nav2 is responsible for path planning and execution.
-
-Explore Lite selects exploration goals based on frontiers between known and unknown regions.
-
-## Launch Procedure
-
-### Terminal 1 — Gazebo Simulation
-
-```bash
-ros2 launch turtlebot_maze_sim simulation.launch.py \
-    scale:=1.5 \
-    closed_maze:=true \
-    gates:=false \
-    obstacle:=false \
-    ground_truth:=false \
-    generate_map:=false
-```
-
-The parameters have the following meanings:
-
-| Parameter | Description |
-|---|---|
-| `scale:=1.5` | Scales the horizontal maze geometry by a factor of 1.5. |
-| `closed_maze:=true` | Includes the entrance and exit closure walls. |
-| `gates:=false` | Disables the moving gates. |
-| `obstacle:=false` | Disables the additional static obstacle. |
-| `ground_truth:=false` | Disables ground-truth odometry publication. |
-| `generate_map:=false` | Does not regenerate the reference occupancy map. |
-
-### Terminal 2 — Odometry Covariance Processing
-
-```bash
-ros2 run turtlebot_maze_sim odom_covariance.py
-```
-
-The node receives raw odometry and publishes the processed odometry used by the EKF:
-
-```text
-/odom_raw -> /odom_cov
-```
-
-### Terminal 3 — Extended Kalman Filter
-
-```bash
-ros2 launch turtlebot_maze_sim ekf.launch.py
-```
-
-The EKF uses:
-
-```text
-config/localization/ekf.yaml
-```
-
-It produces filtered odometry and publishes the `odom -> base_footprint` transformation.
-
-### Terminal 4 — SLAM Toolbox
-
-```bash
-ros2 launch turtlebot_maze_sim mapping_slam_toolbox.launch.py
-```
-
-The mapping configuration is stored in:
-
-```text
-config/slam_toolbox/mapper_maze.yaml
-```
-
-The current configuration uses scan matching and is adapted to the dimensions of the maze.
-
-The map resolution is configured as:
-
-```yaml
-resolution: 0.03
-```
-
-This corresponds to a 3 cm occupancy-grid resolution.
-
-### Terminal 5 — Nav2
-
-```bash
-ros2 launch turtlebot_maze_sim navigation.launch.py
-```
-
-This launch uses the mapping-stage navigation configuration:
-
-```text
-config/nav2/burger_maze.yaml
-```
-
-Nav2 receives the map generated by SLAM Toolbox and provides the planning and control capabilities required by exploration.
-
-### Terminal 6 — Autonomous Exploration
-
-```bash
-ros2 launch turtlebot_maze_sim exploration.launch.py
-```
-
-Explore Lite identifies frontiers and sends navigation objectives to Nav2.
-
-The robot explores the known/unknown boundaries until the exploration algorithm determines that no further suitable frontiers remain.
-
-### Terminal 7 — RViz2
-
-```bash
-rviz2 -d src/turtlebot_maze_sim/rviz/turtlebot_explore.rviz
-```
-
-RViz allows the operator to observe the map being constructed, LiDAR observations, robot pose, TF frames, planned paths, and costmaps.
-
-For map visualization, the recommended configuration is:
-
-```text
-Fixed Frame: map
-Map Topic: /map
-Durability: Transient Local
-LaserScan Topic: /scan
-```
-
-RViz can also be started before Explore Lite for manual navigation tests.
-
-## Saving the Generated Map
-
-Once a satisfactory map has been constructed, save it using:
-
-```bash
-ros2 run nav2_map_server map_saver_cli \
-    -f /ros2_ws/src/turtlebot_maze_sim/maps/exploration/maze_ekf \
-    --ros-args -p use_sim_time:=true
-```
-
-This generates:
-
-```text
-maps/exploration/
-├── maze_ekf.pgm
-└── maze_ekf.yaml
-```
-
-The `.pgm` file contains the occupancy-grid image, while the `.yaml` file contains the map resolution, origin, and related metadata.
-
-The resulting map can subsequently be loaded by Map Server and used with AMCL during Stage 2.
-
----
-
-# Stage 2 — Known-Map Navigation
-
-## Objective
-
-During the second stage, the robot starts with a previously generated or reference map and navigates toward a goal selected by the operator.
-
-Unlike Stage 1, SLAM Toolbox is not executed.
-
-Instead, Map Server provides the existing map and AMCL estimates the robot's global pose by comparing LiDAR observations with the known environment.
-
-Nav2 calculates and executes paths toward the requested goal.
-
-The environment may contain moving gates and additional obstacles that are not represented in the static map.
-
-The navigation pipeline is:
-
-```text
-Saved map
-    |
-    v
-Map Server --------+
-                   |
-                   v
-LiDAR -----------> AMCL <---- EKF odometry
-                   |
-                   v
-              map -> odom
-                   |
-                   v
-                  Nav2
-                   |
-                   v
-             TurtleBot3
-```
-
-The current experimental workflow uses the reference ground-truth map to isolate and evaluate localization and navigation behavior.
-
-The final integrated workflow is intended to use the occupancy grid generated during Stage 1.
-
-## Launch Procedure
-
-### Terminal 1 — Gazebo Simulation
-
-```bash
-ros2 launch turtlebot_maze_sim simulation.launch.py \
-    scale:=1.5 \
-    closed_maze:=true \
-    gates:=false \
-    obstacle:=false \
-    ground_truth:=true \
-    generate_map:=false
-```
-
-This configuration starts the known-map navigation scenario without additional gates or obstacles.
-
-Ground-truth odometry is enabled for experimental evaluation. It is not used as the localization input.
-
-The moving gates and the optional obstacle can be enabled independently when required.
-
-### Terminal 2 — Odometry Covariance Processing
-
-```bash
-ros2 run turtlebot_maze_sim odom_covariance.py
-```
-
-### Terminal 3 — Extended Kalman Filter
-
-```bash
-ros2 launch turtlebot_maze_sim ekf.launch.py
-```
-
-The same odometry-processing and EKF configuration are reused from Stage 1.
-
-### Terminal 4 — AMCL and Map Server
-
-```bash
-ros2 launch turtlebot_maze_sim localization_dynamic.launch.py \
-    map:=/ros2_ws/src/turtlebot_maze_sim/maps/ground_truth/maze_gt.yaml \
-    params_file:=/ros2_ws/src/turtlebot_maze_sim/config/nav2/burger_maze_dynamic.yaml \
-    use_sim_time:=true \
-    autostart:=true
-```
-
-This starts the localization components, including Map Server, AMCL, and the localization lifecycle manager.
-
-`autostart:=true` requests automatic configuration and activation of the managed localization nodes.
-
-The reference map is used for the current controlled simulation experiments.
-
-To use the map constructed during Stage 1, the map argument can instead be changed to:
-
-```bash
-map:=/ros2_ws/src/turtlebot_maze_sim/maps/exploration/maze_ekf.yaml
-```
-
-When switching maps, the AMCL initial pose must also correspond to the coordinate system and actual starting location in the selected map.
-
-### Terminal 5 — Nav2
-
-```bash
-ros2 launch nav2_bringup navigation_launch.py \
-    params_file:=/ros2_ws/src/turtlebot_maze_sim/config/nav2/burger_maze_dynamic.yaml \
-    use_sim_time:=true \
-    autostart:=true \
-    use_composition:=False
-```
-
-This starts the Nav2 navigation stack using the configuration dedicated to known-map navigation.
-
-The navigation stack includes path planning, local control, costmaps, recovery behaviors, velocity smoothing, and collision monitoring.
-
-The current configuration uses NavFn for global path planning and DWB for local trajectory control.
-
-### Terminal 6 — RViz2
-
-```bash
-rviz2 -d src/turtlebot_maze_sim/rviz/turtlebot_explore.rviz
-```
-
-In RViz, the operator can send a navigation goal using the available Nav2 goal tool.
-
-The robot then attempts to follow the planned path while monitoring the environment using its LiDAR.
-
-## Dynamic Gates and Additional Obstacles
-
-The simulation launch supports independent activation of moving gates and an additional static obstacle.
-
-For example:
-
-```bash
-ros2 launch turtlebot_maze_sim simulation.launch.py \
-    scale:=1.5 \
-    closed_maze:=true \
-    gates:=true \
-    obstacle:=true \
-    ground_truth:=true \
-    generate_map:=false
-```
-
-The two options are independent:
-
-| Gates | Obstacle | Scenario |
-|---|---|---|
-| Disabled | Disabled | Original maze. |
-| Enabled | Disabled | Maze with moving gates. |
-| Disabled | Enabled | Maze with an additional static obstacle. |
-| Enabled | Enabled | Maze with both gates and obstacle. |
-
-The optional obstacle is generated as a box with collision and visual geometry.
-
-Its position, horizontal dimensions, and orientation can be configured using launch arguments:
-
-```text
-obstacle_x
-obstacle_y
-obstacle_yaw
-obstacle_length
-obstacle_width
-obstacle_height
-```
-
-Horizontal position and dimensions are scaled according to the `scale` argument. Height remains unchanged.
-
-The additional obstacle is inserted after reference-map generation, so it is not included in the original ground-truth occupancy grid.
-
-This allows experiments where the robot must detect an unexpected obstruction and calculate an alternative route if one exists.
-
-Moving-gate navigation, waiting decisions, and time-efficient route replanning remain subjects of further development and evaluation.
-
----
-
-# Navigation and Localization Development
-
-Several improvements have been incorporated during development to address localization drift and unstable navigation behavior.
-
-### Odometry Fusion
-
-The EKF was introduced to fuse wheel-odometry information with IMU angular velocity.
-
-This improves local motion estimation, particularly during rotations.
-
-### AMCL Configuration
-
-AMCL parameters were adapted to the dimensions and resolution of the maze.
-
-The objective is to improve alignment between the LiDAR observations and the known occupancy grid.
-
-### SLAM Configuration
-
-SLAM Toolbox was configured to use the improved odometry estimate, scan matching, and a 3 cm map resolution.
-
-The scan-matching search parameters were adapted to the relatively small and repetitive geometry of the maze.
-
-### Navigation Controller
-
-DWB parameters were adjusted to improve trajectory following through narrow corridors and sharp turns.
-
-Important parameters include linear and angular velocity limits, acceleration constraints, simulation horizon, and trajectory critics.
-
-### Collision Monitoring
-
-Collision Monitor was investigated after observing navigation oscillations and repeated failures near corners.
-
-The predictive `FootprintApproach` behavior was disabled during controlled static-environment experiments because its removal improved navigation behavior.
-
-This is an experimental configuration decision, not a general safety recommendation for physical robots.
-
-Collision protection and stopping distances must be validated again before real-world deployment.
-
-### Current Status
-
-The simulation currently supports:
-
-- A scalable maze with optional closure walls.
-- Independently configurable moving gates and an additional obstacle.
-- Simulated wheel odometry, IMU, and LiDAR.
-- EKF-based odometry estimation.
-- SLAM Toolbox mapping.
-- Autonomous exploration using Explore Lite.
-- Saved occupancy-grid maps.
-- AMCL localization with a known map.
-- Nav2 goal-directed navigation.
-- Ground-truth data for experimental evaluation.
-
-Initial tests have produced a coherent SLAM map and substantially improved navigation behavior.
-
-Further tuning and quantitative evaluation are still required, especially for narrow turns, obstacle avoidance, gate interaction, and total navigation time.
-
-The final objective remains to integrate both stages and deploy the resulting autonomy software on the physical TurtleBot3 through the existing ROS 2 and Zenoh infrastructure.
-
----
-
-# Contributors
+## 12. Contributors
 
 - Agahan Yuldashev
 - Al Faiz
@@ -1592,8 +404,6 @@ The final objective remains to integrate both stages and deploy the resulting au
 - Ulrich Jordan
 - Ikram
 
----
+## License
 
-# License
-
-This project is released under the BSD License.
+BSD License, as stated in the original project documentation. See package-specific license files for details.
