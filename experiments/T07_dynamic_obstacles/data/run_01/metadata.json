@@ -1,0 +1,33 @@
+{
+  "obstacle_events": [],
+  "costmap_snapshots": {
+    "local_costmap": 78,
+    "global_costmap": 36
+  },
+  "condition": "obstacle",
+  "outcome": "SUCCEEDED",
+  "duration_s": 46.800246263999725,
+  "goal": [
+    1.0752245212265539,
+    -1.4862105945285462,
+    -2.543173760111255
+  ],
+  "initial_pose": [
+    0.06434459423663445,
+    0.08943624292638264,
+    -1.0126959143825236
+  ],
+  "final_pose": [
+    1.0835967353926919,
+    -1.4667873509483809,
+    -2.413529117687248
+  ],
+  "initial_plan_m": 5.694140515124656,
+  "recoveries": 5,
+  "manual_interventions": 0,
+  "observed_collisions": 0,
+  "physical_error_cm": 0.0,
+  "plan_count": 43,
+  "map_name": "experiment1",
+  "timing": "GUI goal receipt to terminal mission status (monotonic); manual fallback if needed"
+}

@@ -1,0 +1,57 @@
+{
+  "site": "docker",
+  "network": "phone_hotspot",
+  "load": "idle",
+  "distance_m": 1.0,
+  "run": 1,
+  "duration_requested_s": 60.0,
+  "duration_actual_s": 60.0,
+  "start_monotonic_ns": 3449679731757,
+  "started_utc": "2026-12-12T15:17:44.492449+00:00",
+  "interrupted": false,
+  "use_sim_time": true,
+  "notes": "",
+  "counts": {
+    "/scan": 294,
+    "/odom": 1200,
+    "/imu": 1200,
+    "/clock": 6001
+  },
+  "warmup_counts": {
+    "/clock": 501,
+    "/imu": 100,
+    "/odom": 100,
+    "/scan": 25
+  },
+  "publisher_endpoints": {
+    "/scan": [
+      {
+        "node": "//hlds_laser_publisher",
+        "type": "sensor_msgs/msg/LaserScan",
+        "qos": "QoSProfile(history=1, depth=5, reliability=2, durability=2, lifespan=Infinite, deadline=Infinite, liveliness=1, liveliness_lease_duration=Infinite, avoid_ros_namespace_conventions=False)"
+      }
+    ],
+    "/odom": [
+      {
+        "node": "//diff_drive_controller",
+        "type": "nav_msgs/msg/Odometry",
+        "qos": "QoSProfile(history=1, depth=10, reliability=1, durability=2, lifespan=Infinite, deadline=Infinite, liveliness=1, liveliness_lease_duration=Infinite, avoid_ros_namespace_conventions=False)"
+      }
+    ],
+    "/imu": [
+      {
+        "node": "//turtlebot3_node",
+        "type": "sensor_msgs/msg/Imu",
+        "qos": "QoSProfile(history=1, depth=10, reliability=1, durability=2, lifespan=Infinite, deadline=Infinite, liveliness=1, liveliness_lease_duration=Infinite, avoid_ros_namespace_conventions=False)"
+      }
+    ],
+    "/clock": [
+      {
+        "node": "//pi_clock_publisher",
+        "type": "rosgraph_msgs/msg/Clock",
+        "qos": "QoSProfile(history=1, depth=1, reliability=2, durability=2, lifespan=Infinite, deadline=Infinite, liveliness=1, liveliness_lease_duration=Infinite, avoid_ros_namespace_conventions=False)"
+      }
+    ]
+  },
+  "subscriber_qos": "best effort, volatile, depth 100"
+}

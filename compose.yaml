@@ -19,6 +19,8 @@ services:
     volumes:
       # ROS 2 workspace
       - ./ros2_ws:/ros2_ws
+      # Experiments workspace
+      - ./experiments:/experiments
 
       # Zenoh configuration for the physical robot
       - ./ros2_ws/config/zenoh:/config/zenoh:ro

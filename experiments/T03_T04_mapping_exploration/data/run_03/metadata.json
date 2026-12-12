@@ -1,0 +1,11 @@
+{
+  "run": 3,
+  "duration_s": 259.0888900179998,
+  "outcome": "completed",
+  "interventions": 2,
+  "map_updates": 260,
+  "clock_messages": 26029,
+  "timeout_s": 300,
+  "notes": "",
+  "created_utc": "2026-12-12T16:56:04.236788+00:00"
+}

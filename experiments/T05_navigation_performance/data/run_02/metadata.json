@@ -1,0 +1,27 @@
+{
+  "outcome": "SUCCEEDED",
+  "duration_s": 40.510432081000545,
+  "goal": [
+    1.0752245212265539,
+    -1.4862105945285462,
+    -2.634494149197455
+  ],
+  "initial_pose": [
+    0.0779255139636742,
+    0.07797552455999557,
+    -0.9615485701060381
+  ],
+  "final_pose": [
+    1.0839726064656419,
+    -1.469056007279982,
+    -2.3822148661957576
+  ],
+  "initial_plan_m": 5.687070939826675,
+  "recoveries": 0,
+  "manual_interventions": 0,
+  "observed_collisions": 0,
+  "physical_error_cm": null,
+  "plan_count": 40,
+  "map_name": "experiment1",
+  "timing": "GUI goal receipt to terminal mission status (monotonic); manual fallback if needed"
+}
